@@ -4,6 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>漫流 ScrollToon — 无缝条漫阅读器</title>
+  <meta name="description" content="专为竖屏长条漫打造的无缝条漫阅读器，支持零缝隙拼接、实时宽度调节、本地文件夹与 ZIP/CBZ 压缩包按需加载。" />
+  <meta property="og:title" content="漫流 ScrollToon — 无缝条漫阅读器" />
+  <meta property="og:description" content="专为竖屏长条漫打造的无缝条漫阅读器，支持零缝隙拼接、实时宽度调节、本地文件夹与 ZIP/CBZ 压缩包按需加载。" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -17,7 +20,7 @@
           <line x1="3" y1="18" x2="18" y2="18"></line>
         </svg>
       </button>
-      <div class="brand" id="btn-home" title="返回欢迎页">
+      <div class="brand" id="btn-home" title="返回首页与画廊 (G)">
         <span class="brand-badge">漫</span>
         <div class="brand-text">
           <span class="brand-name">ScrollToon</span>
@@ -41,6 +44,15 @@
     </div>
 
     <div class="hud-right">
+      <button id="btn-gallery" class="action-btn" title="条漫画廊与历史进度 (G)">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="7" height="9" rx="1.5"></rect>
+          <rect x="14" y="3" width="7" height="5" rx="1.5"></rect>
+          <rect x="14" y="12" width="7" height="9" rx="1.5"></rect>
+          <rect x="3" y="16" width="7" height="5" rx="1.5"></rect>
+        </svg>
+        <span>画廊</span>
+      </button>
       <button id="btn-open-folder" class="action-btn" title="打开漫画文件夹">
         <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
@@ -103,79 +115,111 @@
     <div id="sidebar-chapters" class="sidebar-content active">
       <div class="empty-hint">打开包含多话的文件夹或多个压缩包后，将在此显示章节列表。</div>
     </div>
-    <div id="sidebar-pages" class="sidebar-content">
-      <div class="empty-hint">暂无加载的图片。</div>
+    <div id="sidebar-pages" class="sidebar-content sidebar-pages-pane">
+      <div id="sidebar-pages-toolbar" class="sidebar-subbar hidden">
+        <span id="sidebar-page-status" class="sidebar-status">第 1 / 1 张</span>
+        <button id="btn-locate-page" class="chip-btn" title="在目录与画面中定位到当前阅读图片">定位当前</button>
+      </div>
+      <div id="sidebar-pages-list" class="sidebar-pages-list">
+        <div class="empty-hint">暂无加载的图片。</div>
+      </div>
     </div>
   </aside>
   <div id="sidebar-backdrop" class="sidebar-backdrop"></div>
 
   <!-- 主阅读区域 -->
   <main id="reader-viewport" class="reader-viewport">
-    <!-- 欢迎页 / 拖拽区 -->
+    <!-- 欢迎页 / 画廊 / 拖拽区 -->
     <section id="welcome-screen" class="welcome-screen">
-      <div class="welcome-card">
-        <div class="welcome-glow"></div>
-        <div class="welcome-icon">
-          <svg viewBox="0 0 64 64" width="56" height="56" fill="none">
-            <rect x="10" y="6" width="44" height="52" rx="10" fill="url(#logoGrad)" fill-opacity="0.16" stroke="url(#logoGrad)" stroke-width="2.5"/>
-            <path d="M18 18h28M18 28h28M18 38h20" stroke="url(#logoGrad)" stroke-width="3" stroke-linecap="round"/>
-            <circle cx="42" cy="44" r="5" fill="#7c5cff"/>
-            <defs>
-              <linearGradient id="logoGrad" x1="10" y1="6" x2="54" y2="58" gradientUnits="userSpaceOnUse">
-                <stop stop-color="#8b5cf6"/>
-                <stop offset="1" stop-color="#38bdf8"/>
-              </linearGradient>
-            </defs>
-          </svg>
-        </div>
-        <h1>沉浸式无缝条漫阅读器</h1>
-        <p class="welcome-subtitle">
-          专为长条漫打造：图片上下 <strong>0 缝隙</strong>拼接、自由调节阅读宽度、支持本地文件夹与 <code>.zip / .cbz</code> 压缩包即时加载，全程本地离线运行。
-        </p>
-
-        <div class="welcome-actions">
-          <button id="welcome-folder-btn" class="primary-btn">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
-            </svg>
-            选择漫画文件夹
-          </button>
-          <button id="welcome-archive-btn" class="secondary-btn">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M21 8v13H3V8"></path>
-              <path d="M1 3h22v5H1z"></path>
-              <path d="M10 12h4"></path>
-            </svg>
-            打开压缩包 (.zip / .cbz)
-          </button>
-          <button id="welcome-demo-btn" class="ghost-btn">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
-              <polygon points="5 3 19 12 5 21 5 3"></polygon>
-            </svg>
-            体验示例条漫
-          </button>
+      <div class="home-stack">
+        <div id="resume-banner" class="resume-banner hidden">
+          <div class="resume-banner-info">
+            <span class="resume-badge">正在阅读</span>
+            <strong id="resume-banner-title" class="resume-title"></strong>
+            <span id="resume-banner-meta" class="resume-meta"></span>
+          </div>
+          <button id="btn-resume-current" class="primary-btn resume-btn">继续阅读</button>
         </div>
 
-        <div class="drop-hint-box">
-          <span>或者直接将 <strong>文件夹 / 多个压缩包 / 图片</strong> 拖拽到页面任意位置</span>
-        </div>
+        <section id="gallery-section" class="gallery-section">
+          <div class="gallery-header">
+            <div class="gallery-heading">
+              <h2>我的条漫画廊</h2>
+              <span id="gallery-count" class="gallery-count">0 部作品</span>
+            </div>
+            <button id="btn-clear-gallery" class="ghost-btn gallery-clear-btn hidden" title="清空画廊记录与缓存">清空画廊</button>
+          </div>
+          <div id="gallery-grid" class="gallery-grid">
+            <div class="gallery-empty">
+              <span>暂无添加过的条漫记录。打开文件夹、拖入压缩包或体验示例条漫后，会自动收录到这里并保留各自的阅读进度。</span>
+            </div>
+          </div>
+        </section>
 
-        <div class="feature-grid">
-          <div class="feature-item">
-            <strong>严格零缝隙</strong>
-            <span>长图切分拼接严丝合缝，告别白线与断层</span>
+        <div class="welcome-card">
+          <div class="welcome-glow"></div>
+          <div class="welcome-icon">
+            <svg viewBox="0 0 64 64" width="56" height="56" fill="none">
+              <rect x="10" y="6" width="44" height="52" rx="10" fill="url(#logoGrad)" fill-opacity="0.16" stroke="url(#logoGrad)" stroke-width="2.5"/>
+              <path d="M18 18h28M18 28h28M18 38h20" stroke="url(#logoGrad)" stroke-width="3" stroke-linecap="round"/>
+              <circle cx="42" cy="44" r="5" fill="#7c5cff"/>
+              <defs>
+                <linearGradient id="logoGrad" x1="10" y1="6" x2="54" y2="58" gradientUnits="userSpaceOnUse">
+                  <stop stop-color="#8b5cf6"/>
+                  <stop offset="1" stop-color="#38bdf8"/>
+                </linearGradient>
+              </defs>
+            </svg>
           </div>
-          <div class="feature-item">
-            <strong>实时调宽</strong>
-            <span>支持 360px - 1600px 精细滑块与铺满屏切换</span>
+          <h1>沉浸式无缝条漫阅读器</h1>
+          <p class="welcome-subtitle">
+            专为长条漫打造：图片上下 <strong>0 缝隙</strong>拼接、自由调节阅读宽度、支持本地文件夹与 <code>.zip / .cbz</code> 压缩包即时加载，全程本地离线运行。
+          </p>
+
+          <div class="welcome-actions">
+            <button id="welcome-folder-btn" class="primary-btn">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+              </svg>
+              选择漫画文件夹
+            </button>
+            <button id="welcome-archive-btn" class="secondary-btn">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M21 8v13H3V8"></path>
+                <path d="M1 3h22v5H1z"></path>
+                <path d="M10 12h4"></path>
+              </svg>
+              打开压缩包 (.zip / .cbz)
+            </button>
+            <button id="welcome-demo-btn" class="ghost-btn">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+                <polygon points="5 3 19 12 5 21 5 3"></polygon>
+              </svg>
+              体验示例条漫
+            </button>
           </div>
-          <div class="feature-item">
-            <strong>多话连读</strong>
-            <span>自动识别子文件夹与多压缩包，按自然序号排序</span>
+
+          <div class="drop-hint-box">
+            <span>或者直接将 <strong>文件夹 / 多个压缩包 / 图片</strong> 拖拽到页面任意位置</span>
           </div>
-          <div class="feature-item">
-            <strong>懒加载流</strong>
-            <span>百兆压缩包秒开，按需解压渲染不卡顿</span>
+
+          <div class="feature-grid">
+            <div class="feature-item">
+              <strong>严格零缝隙</strong>
+              <span>长图切分拼接严丝合缝，告别白线与断层</span>
+            </div>
+            <div class="feature-item">
+              <strong>实时调宽</strong>
+              <span>支持 360px - 1600px 精细滑块与铺满屏切换</span>
+            </div>
+            <div class="feature-item">
+              <strong>多话连读</strong>
+              <span>自动识别子文件夹与多压缩包，按自然序号排序</span>
+            </div>
+            <div class="feature-item">
+              <strong>画廊与记忆</strong>
+              <span>自动收录条漫封面并分别保存每部作品的阅读进度</span>
+            </div>
           </div>
         </div>
       </div>
@@ -276,6 +320,7 @@
           <div class="shortcut-row"><span>铺满窗口切换</span><kbd>W</kbd></div>
           <div class="shortcut-row"><span>上一话 / 下一话</span><kbd>←</kbd> / <kbd>→</kbd></div>
           <div class="shortcut-row"><span>目录侧边栏</span><kbd>C</kbd></div>
+          <div class="shortcut-row"><span>打开条漫画廊</span><kbd>G</kbd></div>
           <div class="shortcut-row"><span>开启 / 暂停自动滚动</span><kbd>A</kbd></div>
           <div class="shortcut-row"><span>切换背景主题</span><kbd>T</kbd></div>
           <div class="shortcut-row"><span>全屏阅读</span><kbd>F</kbd></div>
@@ -292,6 +337,7 @@
 
   <script defer src="zip.js"></script>
   <script defer src="demo.js"></script>
+  <script defer src="gallery.js"></script>
   <script defer src="app.js"></script>
 </body>
 </html>

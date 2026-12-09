@@ -1,0 +1,5 @@
+{
+  "name": "漫流 ScrollToon — 无缝条漫阅读器",
+  "description": "专为竖屏长条漫打造的无缝条漫阅读器，支持零缝隙拼接、实时宽度调节、本地文件夹与 ZIP/CBZ 压缩包按需加载。",
+  "requestFramePermissions": []
+}

@@ -1,0 +1,15 @@
+{
+  "name": "scrolltoon-webtoon-reader",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node server.js",
+    "start": "node server.js",
+    "build": "node --check server.js",
+    "lint": "node --check server.js && node --check web/app.js && node --check web/demo.js && node --check web/gallery.js && node --check web/zip.js"
+  },
+  "dependencies": {
+    "express": "^5.3.0"
+  }
+}

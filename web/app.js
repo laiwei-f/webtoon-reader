@@ -3,9 +3,15 @@
 
   const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' });
   const STORAGE_PREFS_KEY = 'scrolltoon_prefs_v1';
-  const STORAGE_PROGRESS_KEY = 'scrolltoon_progress_v1';
+  const STORAGE_PROGRESS_KEY = 'scrolltoon_progress_v2';
   const THEMES = ['dark', 'slate', 'paper'];
   const THEME_LABELS = { dark: '暗夜黑', slate: '柔雾灰', paper: '暖纸白' };
+  const SOURCE_LABELS = {
+    demo: '示例',
+    folder: '文件夹',
+    archive: '压缩包',
+    images: '图片集'
+  };
 
   const els = {
     body: document.body,
@@ -18,8 +24,13 @@
     sidebarBackdrop: document.getElementById('sidebar-backdrop'),
     sidebarChapters: document.getElementById('sidebar-chapters'),
     sidebarPages: document.getElementById('sidebar-pages'),
+    sidebarPagesToolbar: document.getElementById('sidebar-pages-toolbar'),
+    sidebarPageStatus: document.getElementById('sidebar-page-status'),
+    btnLocatePage: document.getElementById('btn-locate-page'),
+    sidebarPagesList: document.getElementById('sidebar-pages-list'),
     tabBtns: document.querySelectorAll('.tab-btn'),
     btnHome: document.getElementById('btn-home'),
+    btnGallery: document.getElementById('btn-gallery'),
     currentTitle: document.getElementById('current-title'),
     btnPrevChapter: document.getElementById('btn-prev-chapter'),
     btnNextChapter: document.getElementById('btn-next-chapter'),
@@ -29,6 +40,13 @@
     welcomeFolderBtn: document.getElementById('welcome-folder-btn'),
     welcomeArchiveBtn: document.getElementById('welcome-archive-btn'),
     welcomeDemoBtn: document.getElementById('welcome-demo-btn'),
+    resumeBanner: document.getElementById('resume-banner'),
+    resumeBannerTitle: document.getElementById('resume-banner-title'),
+    resumeBannerMeta: document.getElementById('resume-banner-meta'),
+    btnResumeCurrent: document.getElementById('btn-resume-current'),
+    galleryCount: document.getElementById('gallery-count'),
+    btnClearGallery: document.getElementById('btn-clear-gallery'),
+    galleryGrid: document.getElementById('gallery-grid'),
     inputFolder: document.getElementById('input-folder'),
     inputFiles: document.getElementById('input-files'),
     btnTheme: document.getElementById('btn-theme'),
@@ -61,14 +79,20 @@
   };
 
   const state = {
+    currentComicId: '',
+    currentComicTitle: '',
     chapters: [],
     currentChapterIndex: -1,
+    activePageIndex: 0,
+    activeScrollRatio: 0,
     activeBlobUrls: [],
     loadGeneration: 0,
     observer: null,
     slotElements: [],
     loadedSlots: new Set(),
     loadingSlots: new Set(),
+    jumpCleanup: null,
+    progressPersistTimer: null,
     width: 780,
     fitFull: false,
     theme: 'dark',
@@ -110,6 +134,15 @@
     return idx > 0 ? name.slice(0, idx) : name;
   }
 
+  function isReaderVisible() {
+    return !els.stripWrapper.classList.contains('hidden') && state.currentChapterIndex >= 0;
+  }
+
+  function getHudTopOffset() {
+    if (els.body.classList.contains('hud-hidden')) return 0;
+    return els.topHud ? els.topHud.offsetHeight || 56 : 56;
+  }
+
   function loadPrefs() {
     try {
       const raw = localStorage.getItem(STORAGE_PREFS_KEY);
@@ -144,29 +177,80 @@
     } catch (_) {}
   }
 
-  function saveChapterProgress(chapterTitle, ratio) {
-    if (!chapterTitle) return;
+  function getChapterKey(chapter) {
+    return (chapter && (chapter.id || chapter.title)) || '';
+  }
+
+  function getScopedStorageKey(comicId, chapter) {
+    return `${comicId || 'default'}::${getChapterKey(chapter)}`;
+  }
+
+  function saveLocalChapterProgress(comicId, chapter, ratio, pageIndex, pageOffsetRatio) {
+    if (!chapter) return;
     try {
       const raw = localStorage.getItem(STORAGE_PROGRESS_KEY);
       const map = raw ? JSON.parse(raw) : {};
-      map[chapterTitle] = Math.max(0, Math.min(1, ratio));
+      const key = getScopedStorageKey(comicId, chapter);
+      map[key] = {
+        ratio: Math.max(0, Math.min(1, ratio)),
+        pageIndex: Math.max(0, pageIndex || 0),
+        pageOffsetRatio: Math.max(0, Math.min(1, pageOffsetRatio || 0))
+      };
       const keys = Object.keys(map);
-      if (keys.length > 80) {
+      if (keys.length > 200) {
         delete map[keys[0]];
       }
       localStorage.setItem(STORAGE_PROGRESS_KEY, JSON.stringify(map));
     } catch (_) {}
   }
 
-  function getChapterProgress(chapterTitle) {
+  async function getSavedChapterProgress(comicId, chapter) {
+    if (!chapter) return null;
+    const chapterKey = getChapterKey(chapter);
+    if (window.ScrollToonGallery && comicId) {
+      try {
+        const comic = await window.ScrollToonGallery.getComic(comicId);
+        if (comic && comic.chapterProgress && comic.chapterProgress[chapterKey]) {
+          return comic.chapterProgress[chapterKey];
+        }
+      } catch (_) {}
+    }
     try {
       const raw = localStorage.getItem(STORAGE_PROGRESS_KEY);
-      if (!raw) return 0;
+      if (!raw) return null;
       const map = JSON.parse(raw);
-      return typeof map[chapterTitle] === 'number' ? map[chapterTitle] : 0;
+      return map[getScopedStorageKey(comicId, chapter)] || null;
     } catch (_) {
-      return 0;
+      return null;
     }
+  }
+
+  function scheduleGalleryProgressSync(immediate = false) {
+    const comicId = state.currentComicId;
+    const chapter = state.chapters[state.currentChapterIndex];
+    if (!comicId || !chapter || !window.ScrollToonGallery) return;
+
+    const patch = {
+      chapterIndex: state.currentChapterIndex,
+      chapterTitle: chapter.title,
+      chapterKey: getChapterKey(chapter),
+      pageIndex: state.activePageIndex,
+      pageTotal: chapter.pages.length,
+      scrollRatio: state.activeScrollRatio
+    };
+
+    if (immediate) {
+      clearTimeout(state.progressPersistTimer);
+      state.progressPersistTimer = null;
+      window.ScrollToonGallery.updateComicProgress(comicId, patch).catch(() => {});
+      return;
+    }
+
+    if (state.progressPersistTimer) return;
+    state.progressPersistTimer = setTimeout(() => {
+      state.progressPersistTimer = null;
+      window.ScrollToonGallery.updateComicProgress(comicId, patch).catch(() => {});
+    }, 320);
   }
 
   /* ===== 外观与宽度控制 ===== */
@@ -188,7 +272,6 @@
   function applyWidth(newWidth, fitFull = false) {
     const clamped = Math.max(360, Math.min(1600, Math.round(newWidth / 10) * 10));
 
-    // 在调整宽度前后保持大致阅读比例位置
     const vp = els.readerViewport;
     const prevMax = Math.max(1, vp.scrollHeight - vp.clientHeight);
     const prevRatio = vp.scrollTop / prevMax;
@@ -208,7 +291,7 @@
       els.btnWidthFit.classList.remove('active');
     }
 
-    if (state.currentChapterIndex >= 0 && prevRatio > 0.01) {
+    if (isReaderVisible() && prevRatio > 0.01) {
       requestAnimationFrame(() => {
         const nextMax = Math.max(1, vp.scrollHeight - vp.clientHeight);
         vp.scrollTop = prevRatio * nextMax;
@@ -219,11 +302,23 @@
   }
 
   /* ===== 侧边栏与弹窗 ===== */
+  function scrollSidebarActivePageIntoView(instant = false) {
+    const activeItem = els.sidebarPagesList.querySelector('.list-item.active');
+    if (!activeItem) return;
+    activeItem.scrollIntoView({
+      block: 'center',
+      behavior: instant ? 'auto' : 'smooth'
+    });
+  }
+
   function toggleSidebar(force) {
     const open = typeof force === 'boolean' ? force : !els.sidebar.classList.contains('open');
     els.sidebar.classList.toggle('open', open);
     els.sidebarBackdrop.classList.toggle('open', open);
     els.sidebar.setAttribute('aria-hidden', open ? 'false' : 'true');
+    if (open && els.sidebarPages.classList.contains('active')) {
+      requestAnimationFrame(() => scrollSidebarActivePageIntoView(true));
+    }
   }
 
   function switchSidebarTab(tabName) {
@@ -232,6 +327,9 @@
     });
     els.sidebarChapters.classList.toggle('active', tabName === 'chapters');
     els.sidebarPages.classList.toggle('active', tabName === 'pages');
+    if (tabName === 'pages') {
+      requestAnimationFrame(() => scrollSidebarActivePageIntoView(true));
+    }
   }
 
   function toggleHelpModal(force) {
@@ -274,8 +372,120 @@
     state.autoScrollRaf = requestAnimationFrame(tick);
   }
 
-  /* ===== 资源清理与渲染核心 ===== */
+  /* ===== 精确定位与跳转核心 ===== */
+  function cancelJumpStabilizer() {
+    if (state.jumpCleanup) {
+      state.jumpCleanup();
+      state.jumpCleanup = null;
+    }
+  }
+
+  function alignViewportToSlot(slot, pageOffsetRatio = 0) {
+    if (!slot || !slot.isConnected) return;
+    const vp = els.readerViewport;
+    const vpRect = vp.getBoundingClientRect();
+    const slotRect = slot.getBoundingClientRect();
+    const hudOffset = getHudTopOffset();
+    const extraOffset = pageOffsetRatio > 0 ? slotRect.height * Math.min(0.92, pageOffsetRatio) : 0;
+    const desiredScrollTop = vp.scrollTop + (slotRect.top - vpRect.top) - hudOffset + extraOffset;
+    vp.scrollTop = Math.max(0, desiredScrollTop);
+  }
+
+  function pinSlotDuringLazyLoads(slot, gen, pageOffsetRatio = 0, durationMs = 1500) {
+    cancelJumpStabilizer();
+    alignViewportToSlot(slot, pageOffsetRatio);
+
+    let resizeObserver = null;
+    let timer = null;
+    const stop = () => {
+      if (resizeObserver) {
+        resizeObserver.disconnect();
+        resizeObserver = null;
+      }
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      els.readerViewport.removeEventListener('wheel', stop);
+      els.readerViewport.removeEventListener('touchstart', stop);
+      els.readerViewport.removeEventListener('pointerdown', stop);
+      window.removeEventListener('keydown', onKeyInterrupt);
+    };
+
+    const onKeyInterrupt = (e) => {
+      if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', ' '].includes(e.key)) {
+        stop();
+      }
+    };
+
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => {
+        if (gen !== state.loadGeneration || !isReaderVisible()) {
+          stop();
+          return;
+        }
+        alignViewportToSlot(slot, pageOffsetRatio);
+      });
+      resizeObserver.observe(els.stripContainer);
+    }
+
+    els.readerViewport.addEventListener('wheel', stop, { passive: true });
+    els.readerViewport.addEventListener('touchstart', stop, { passive: true });
+    els.readerViewport.addEventListener('pointerdown', stop, { passive: true });
+    window.addEventListener('keydown', onKeyInterrupt);
+    timer = setTimeout(stop, durationMs);
+
+    state.jumpCleanup = stop;
+  }
+
+  function setActivePageIndicator(activeIdx, totalPages) {
+    state.activePageIndex = activeIdx;
+    els.pageIndicator.textContent = `${activeIdx + 1} / ${totalPages}`;
+    els.sidebarPageStatus.textContent = `当前：第 ${activeIdx + 1} / ${totalPages} 张`;
+
+    const pageItems = els.sidebarPagesList.querySelectorAll('.list-item');
+    pageItems.forEach((item, i) => {
+      item.classList.toggle('active', i === activeIdx);
+    });
+  }
+
+  async function jumpToPage(targetIdx, options = {}) {
+    const { closeSidebarOnMobile = false, pageOffsetRatio = 0, scrollSidebar = true } = options;
+    const chapter = state.chapters[state.currentChapterIndex];
+    if (!chapter || targetIdx < 0 || targetIdx >= chapter.pages.length) return;
+
+    const slot = state.slotElements[targetIdx];
+    if (!slot) return;
+
+    setAutoScroll(false);
+    const gen = state.loadGeneration;
+
+    setActivePageIndicator(targetIdx, chapter.pages.length);
+    if (scrollSidebar && els.sidebar.classList.contains('open')) {
+      scrollSidebarActivePageIntoView();
+    }
+
+    // 先按当前高度立刻对齐并开启锚点锁定
+    pinSlotDuringLazyLoads(slot, gen, pageOffsetRatio, 1800);
+
+    // 预加载目标图片及其前后相邻页，保证真实尺寸到位
+    const preloadTargets = [targetIdx, targetIdx - 1, targetIdx + 1, targetIdx + 2].filter(
+      (i) => i >= 0 && i < chapter.pages.length
+    );
+    await Promise.all(preloadTargets.map((i) => loadSlot(i, gen)));
+
+    if (gen !== state.loadGeneration || !isReaderVisible()) return;
+    alignViewportToSlot(slot, pageOffsetRatio);
+    updateScrollMetrics();
+
+    if (closeSidebarOnMobile && window.innerWidth <= 820) {
+      toggleSidebar(false);
+    }
+  }
+
+  /* ===== 资源清理与画廊视图 ===== */
   function cleanupActiveChapter() {
+    cancelJumpStabilizer();
     state.loadGeneration += 1;
     if (state.observer) {
       state.observer.disconnect();
@@ -290,22 +500,214 @@
     setAutoScroll(false);
   }
 
-  function showWelcome() {
-    cleanupActiveChapter();
-    state.chapters = [];
-    state.currentChapterIndex = -1;
+  function updateResumeBanner() {
+    if (state.chapters.length > 0 && state.currentChapterIndex >= 0) {
+      const ch = state.chapters[state.currentChapterIndex];
+      const pct = Math.round((state.activeScrollRatio || 0) * 100);
+      els.resumeBannerTitle.textContent = state.currentComicTitle || ch.title;
+      els.resumeBannerMeta.textContent = `${ch.title} · 第 ${state.activePageIndex + 1}/${ch.pages.length} 张 (${pct}%)`;
+      els.resumeBanner.classList.remove('hidden');
+    } else {
+      els.resumeBanner.classList.add('hidden');
+    }
+  }
+
+  async function renderGallery() {
+    if (!window.ScrollToonGallery) return;
+    const comics = await window.ScrollToonGallery.listComics();
+    els.galleryCount.textContent = `${comics.length} 部作品`;
+    els.btnClearGallery.classList.toggle('hidden', comics.length === 0);
+
+    if (comics.length === 0) {
+      els.galleryGrid.innerHTML =
+        '<div class="gallery-empty"><span>暂无添加过的条漫记录。打开文件夹、拖入压缩包或体验示例条漫后，会自动收录到这里并保留各自的阅读进度。</span></div>';
+      return;
+    }
+
+    els.galleryGrid.innerHTML = '';
+    comics.forEach((comic) => {
+      const card = document.createElement('div');
+      card.className = `gallery-card${comic.id === state.currentComicId ? ' is-active' : ''}`;
+      card.tabIndex = 0;
+      card.setAttribute('role', 'button');
+      card.setAttribute('aria-label', `打开 ${comic.title}`);
+
+      const pct = Math.round((comic.lastScrollRatio || 0) * 100);
+      const sourceLabel = SOURCE_LABELS[comic.sourceType] || '本地';
+      const pageNum = (comic.lastPageIndex || 0) + 1;
+      const pageTotal = comic.lastPageTotal || comic.totalPages || 0;
+      const progressText =
+        comic.lastChapterTitle
+          ? `${comic.lastChapterTitle} · ${pageNum}/${pageTotal} (${pct}%)`
+          : `共 ${comic.chapterCount} 话 · ${comic.totalPages} 张`;
+      const timeLabel = window.ScrollToonGallery.formatRelativeTime(comic.lastReadAt || comic.addedAt);
+      const cacheLabel = comic.hasCachedFiles ? `${comic.chapterCount} 话` : '需重选文件';
+
+      const cover = document.createElement('div');
+      cover.className = 'gallery-cover';
+
+      if (comic.coverDataUrl) {
+        const img = document.createElement('img');
+        img.src = comic.coverDataUrl;
+        img.alt = comic.title;
+        img.loading = 'lazy';
+        cover.appendChild(img);
+      } else {
+        const fallback = document.createElement('div');
+        fallback.className = 'gallery-cover-fallback';
+        fallback.textContent = comic.title;
+        cover.appendChild(fallback);
+      }
+
+      const sourceBadge = document.createElement('span');
+      sourceBadge.className = 'gallery-source-badge';
+      sourceBadge.textContent = sourceLabel;
+      cover.appendChild(sourceBadge);
+
+      const delBtn = document.createElement('button');
+      delBtn.className = 'gallery-delete-btn';
+      delBtn.title = '从画廊移除';
+      delBtn.setAttribute('aria-label', `移除 ${comic.title}`);
+      delBtn.innerHTML =
+        '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>';
+      delBtn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        await window.ScrollToonGallery.deleteComic(comic.id);
+        if (state.currentComicId === comic.id) {
+          state.currentComicId = '';
+        }
+        renderGallery();
+        showToast(`已从画廊移除「${comic.title}」`);
+      });
+      cover.appendChild(delBtn);
+
+      const track = document.createElement('div');
+      track.className = 'gallery-progress-track';
+      const fill = document.createElement('div');
+      fill.className = 'gallery-progress-fill';
+      fill.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+      track.appendChild(fill);
+      cover.appendChild(track);
+
+      const body = document.createElement('div');
+      body.className = 'gallery-card-body';
+
+      const titleEl = document.createElement('div');
+      titleEl.className = 'gallery-card-title';
+      titleEl.textContent = comic.title;
+      titleEl.title = comic.title;
+
+      const progEl = document.createElement('div');
+      progEl.className = 'gallery-card-progress';
+      progEl.textContent = progressText;
+      progEl.title = progressText;
+
+      const metaEl = document.createElement('div');
+      metaEl.className = 'gallery-card-meta';
+      metaEl.innerHTML = `<span></span><span></span>`;
+      metaEl.children[0].textContent = cacheLabel;
+      metaEl.children[1].textContent = timeLabel;
+
+      body.appendChild(titleEl);
+      body.appendChild(progEl);
+      body.appendChild(metaEl);
+
+      card.appendChild(cover);
+      card.appendChild(body);
+
+      const openCard = () => openComicFromGallery(comic);
+      card.addEventListener('click', openCard);
+      card.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          openCard();
+        }
+      });
+
+      els.galleryGrid.appendChild(card);
+    });
+  }
+
+  async function openComicFromGallery(comic) {
+    if (!comic) return;
+
+    // 如果是当前内存里已经打开的作品，直接恢复阅读视图
+    if (comic.id === state.currentComicId && state.chapters.length > 0 && state.currentChapterIndex >= 0) {
+      resumeCurrentReading();
+      return;
+    }
+
+    if (comic.sourceType === 'demo') {
+      await loadDemo(true);
+      return;
+    }
+
+    if (window.ScrollToonGallery) {
+      const cachedFiles = await window.ScrollToonGallery.loadComicFiles(comic.id);
+      if (cachedFiles && cachedFiles.length > 0) {
+        showToast(`正在从画廊恢复「${comic.title}」...`, 1600);
+        await buildChaptersFromFiles(cachedFiles, {
+          comicIdOverride: comic.id,
+          comicTitleOverride: comic.title,
+          sourceTypeOverride: comic.sourceType,
+          skipFileCacheWrite: true,
+          restoreSaved: true
+        });
+        return;
+      }
+    }
+
+    showToast(`「${comic.title}」文件未缓存（可能体积较大），请重新选择或拖入原文件以接续阅读进度`, 3600);
+    if (comic.sourceType === 'folder') {
+      els.inputFolder.value = '';
+      els.inputFolder.click();
+    } else {
+      els.inputFiles.value = '';
+      els.inputFiles.click();
+    }
+  }
+
+  function resumeCurrentReading() {
+    if (state.chapters.length === 0 || state.currentChapterIndex < 0) return;
+    els.welcomeScreen.classList.add('hidden');
+    els.stripWrapper.classList.remove('hidden');
+    updateScrollMetrics();
+  }
+
+  function showWelcome(keepActiveSession = true) {
+    if (isReaderVisible()) {
+      updateScrollMetrics();
+      scheduleGalleryProgressSync(true);
+    }
+
+    setAutoScroll(false);
+    toggleSidebar(false);
+    toggleHud(false);
+
+    if (!keepActiveSession) {
+      cleanupActiveChapter();
+      state.currentComicId = '';
+      state.currentComicTitle = '';
+      state.chapters = [];
+      state.currentChapterIndex = -1;
+      state.activePageIndex = 0;
+      state.activeScrollRatio = 0;
+      els.currentTitle.textContent = '未加载漫画';
+      els.chapterSelect.innerHTML = '<option value="">暂无章节</option>';
+      els.chapterSelect.disabled = true;
+      els.btnPrevChapter.disabled = true;
+      els.btnNextChapter.disabled = true;
+      els.pageIndicator.textContent = '0 / 0';
+      els.percentIndicator.textContent = '0%';
+      els.progressSlider.value = '0';
+      renderSidebarLists();
+    }
+
     els.welcomeScreen.classList.remove('hidden');
     els.stripWrapper.classList.add('hidden');
-    els.currentTitle.textContent = '未加载漫画';
-    els.chapterSelect.innerHTML = '<option value="">暂无章节</option>';
-    els.chapterSelect.disabled = true;
-    els.btnPrevChapter.disabled = true;
-    els.btnNextChapter.disabled = true;
-    els.pageIndicator.textContent = '0 / 0';
-    els.percentIndicator.textContent = '0%';
-    els.progressSlider.value = '0';
-    renderSidebarLists();
-    toggleHud(false);
+    els.readerViewport.scrollTop = 0;
+    updateResumeBanner();
+    renderGallery();
   }
 
   function renderSidebarLists() {
@@ -317,11 +719,11 @@
       state.chapters.forEach((ch, idx) => {
         const btn = document.createElement('button');
         btn.className = `list-item${idx === state.currentChapterIndex ? ' active' : ''}`;
-        btn.innerHTML = `<span class="list-item-name"></span><span class="list-item-meta">${ch.pages.length} 张</span>`;
+        btn.innerHTML = `<span class="list-item-main"><span class="list-item-name"></span></span><span class="list-item-meta">${ch.pages.length} 张</span>`;
         btn.querySelector('.list-item-name').textContent = ch.title;
         btn.addEventListener('click', () => {
-          openChapter(idx);
-          toggleSidebar(false);
+          openChapter(idx, true);
+          if (window.innerWidth <= 820) toggleSidebar(false);
         });
         els.sidebarChapters.appendChild(btn);
       });
@@ -330,23 +732,24 @@
     // 当前话图片列表
     const current = state.chapters[state.currentChapterIndex];
     if (!current) {
-      els.sidebarPages.innerHTML = '<div class="empty-hint">暂无加载的图片。</div>';
+      els.sidebarPagesToolbar.classList.add('hidden');
+      els.sidebarPagesList.innerHTML = '<div class="empty-hint">暂无加载的图片。</div>';
     } else {
-      els.sidebarPages.innerHTML = '';
+      els.sidebarPagesToolbar.classList.remove('hidden');
+      els.sidebarPageStatus.textContent = `当前：第 ${state.activePageIndex + 1} / ${current.pages.length} 张`;
+      els.sidebarPagesList.innerHTML = '';
       current.pages.forEach((p, idx) => {
         const btn = document.createElement('button');
-        btn.className = 'list-item';
+        btn.className = `list-item${idx === state.activePageIndex ? ' active' : ''}${state.loadedSlots.has(idx) ? ' is-loaded' : ''}`;
         btn.dataset.pageIndex = String(idx);
-        btn.innerHTML = `<span class="list-item-name"></span><span class="list-item-meta">#${idx + 1}</span>`;
+        btn.innerHTML =
+          `<span class="list-item-main"><span class="page-dot"></span><span class="list-item-name"></span></span>` +
+          `<span class="list-item-right"><span class="list-item-tag">当前</span><span class="list-item-meta">#${idx + 1}</span></span>`;
         btn.querySelector('.list-item-name').textContent = p.name.split('/').pop();
         btn.addEventListener('click', () => {
-          const slot = state.slotElements[idx];
-          if (slot) {
-            slot.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            toggleSidebar(false);
-          }
+          jumpToPage(idx, { closeSidebarOnMobile: true, scrollSidebar: true });
         });
-        els.sidebarPages.appendChild(btn);
+        els.sidebarPagesList.appendChild(btn);
       });
     }
   }
@@ -421,7 +824,12 @@
       slot.classList.remove('is-loading');
       slot.appendChild(img);
       state.loadedSlots.add(index);
-    } catch (err) {
+
+      const pageItem = els.sidebarPagesList.querySelector(`.list-item[data-page-index="${index}"]`);
+      if (pageItem) {
+        pageItem.classList.add('is-loaded');
+      }
+    } catch (_) {
       if (generation === state.loadGeneration) {
         slot.textContent = `加载失败: ${chapter.pages[index].name}`;
       }
@@ -435,20 +843,23 @@
 
     cleanupActiveChapter();
     state.currentChapterIndex = index;
+    state.activePageIndex = 0;
+    state.activeScrollRatio = 0;
     const chapter = state.chapters[index];
     const gen = state.loadGeneration;
 
     els.welcomeScreen.classList.add('hidden');
     els.stripWrapper.classList.remove('hidden');
     els.endOfChapter.classList.remove('hidden');
-    els.currentTitle.textContent = chapter.title;
+    els.currentTitle.textContent = state.currentComicTitle
+      ? `${state.currentComicTitle} · ${chapter.title}`
+      : chapter.title;
     els.endChapterLabel.textContent = `${chapter.title} · 共 ${chapter.pages.length} 张已读完`;
 
     applyWidth(state.width, state.fitFull);
     updateChapterControls();
     renderSidebarLists();
 
-    // 生成占位节点（保证顺序严格一致且零缝隙）
     const frag = document.createDocumentFragment();
     state.slotElements = chapter.pages.map((page, i) => {
       const slot = document.createElement('div');
@@ -460,14 +871,12 @@
     });
     els.stripContainer.appendChild(frag);
 
-    // 观察器按需预加载前后视口图片
     state.observer = new IntersectionObserver(
       (entries) => {
         entries.forEach((entry) => {
           if (entry.isIntersecting) {
             const idx = Number(entry.target.dataset.index);
             loadSlot(idx, gen);
-            // 顺带预加载后面 2 张
             loadSlot(idx + 1, gen);
             loadSlot(idx + 2, gen);
           }
@@ -481,23 +890,42 @@
 
     state.slotElements.forEach((slot) => state.observer.observe(slot));
 
-    // 立即加载前 4 张保证首屏秒开
-    await Promise.all([0, 1, 2, 3].map((i) => loadSlot(i, gen)));
+    const saved = restoreSaved ? await getSavedChapterProgress(state.currentComicId, chapter) : null;
+    if (gen !== state.loadGeneration) return;
 
-    els.readerViewport.scrollTop = 0;
-    if (restoreSaved) {
-      const savedRatio = getChapterProgress(chapter.title);
-      if (savedRatio > 0.03 && savedRatio < 0.98) {
-        requestAnimationFrame(() => {
-          const max = Math.max(1, els.readerViewport.scrollHeight - els.readerViewport.clientHeight);
-          els.readerViewport.scrollTop = savedRatio * max;
-        });
-      }
+    const targetPage =
+      saved && typeof saved.pageIndex === 'number' && saved.pageIndex >= 0 && saved.pageIndex < chapter.pages.length
+        ? saved.pageIndex
+        : 0;
+    const targetOffsetRatio = saved && typeof saved.pageOffsetRatio === 'number' ? saved.pageOffsetRatio : 0;
+
+    const initialBatch = new Set([0, 1, 2, 3]);
+    if (targetPage > 0) {
+      [targetPage - 1, targetPage, targetPage + 1, targetPage + 2].forEach((i) => {
+        if (i >= 0 && i < chapter.pages.length) initialBatch.add(i);
+      });
     }
+
+    await Promise.all(Array.from(initialBatch).map((i) => loadSlot(i, gen)));
+    if (gen !== state.loadGeneration) return;
+
+    if (saved && (targetPage > 0 || (saved.ratio && saved.ratio > 0.02))) {
+      if (targetPage > 0 && state.slotElements[targetPage]) {
+        pinSlotDuringLazyLoads(state.slotElements[targetPage], gen, targetOffsetRatio, 1800);
+      } else {
+        const max = Math.max(1, els.readerViewport.scrollHeight - els.readerViewport.clientHeight);
+        els.readerViewport.scrollTop = saved.ratio * max;
+      }
+    } else {
+      els.readerViewport.scrollTop = 0;
+    }
+
     updateScrollMetrics();
+    scheduleGalleryProgressSync(true);
   }
 
   function updateScrollMetrics() {
+    if (!isReaderVisible()) return;
     const chapter = state.chapters[state.currentChapterIndex];
     if (!chapter || state.slotElements.length === 0) return;
 
@@ -505,36 +933,125 @@
     const maxScroll = Math.max(1, vp.scrollHeight - vp.clientHeight);
     const ratio = Math.max(0, Math.min(1, vp.scrollTop / maxScroll));
     const percent = Math.round(ratio * 100);
+    state.activeScrollRatio = ratio;
 
     els.percentIndicator.textContent = `${percent}%`;
     els.progressSlider.value = String(Math.round(ratio * 1000));
 
-    // 查找当前视口中上部所在的图片索引
     const vpRect = vp.getBoundingClientRect();
-    const probeY = vpRect.top + vpRect.height * 0.28;
+    const hudOffset = getHudTopOffset();
+    const probeY = vpRect.top + hudOffset + Math.min(160, Math.max(28, vpRect.height * 0.2));
     let activeIdx = 0;
+    let pageOffsetRatio = 0;
 
-    for (let i = 0; i < state.slotElements.length; i++) {
-      const rect = state.slotElements[i].getBoundingClientRect();
-      if (rect.top <= probeY) {
-        activeIdx = i;
-      } else {
-        break;
+    if (vp.scrollTop + vp.clientHeight >= vp.scrollHeight - 6) {
+      activeIdx = state.slotElements.length - 1;
+      pageOffsetRatio = 0.5;
+    } else {
+      for (let i = 0; i < state.slotElements.length; i++) {
+        const rect = state.slotElements[i].getBoundingClientRect();
+        if (rect.top <= probeY) {
+          activeIdx = i;
+          if (rect.height > 0) {
+            pageOffsetRatio = Math.max(0, Math.min(0.95, (probeY - rect.top) / rect.height));
+          }
+        } else {
+          break;
+        }
       }
     }
 
-    els.pageIndicator.textContent = `${activeIdx + 1} / ${chapter.pages.length}`;
+    const prevActive = state.activePageIndex;
+    setActivePageIndicator(activeIdx, chapter.pages.length);
 
-    const pageItems = els.sidebarPages.querySelectorAll('.list-item');
-    pageItems.forEach((item, i) => {
-      item.classList.toggle('active', i === activeIdx);
+    // 如果左侧边栏已打开且正在看“当前话图片”，自动让高亮页保持在视野内
+    if (
+      prevActive !== activeIdx &&
+      els.sidebar.classList.contains('open') &&
+      els.sidebarPages.classList.contains('active')
+    ) {
+      const activeItem = els.sidebarPagesList.querySelector(`.list-item[data-page-index="${activeIdx}"]`);
+      if (activeItem) {
+        activeItem.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      }
+    }
+
+    saveLocalChapterProgress(state.currentComicId, chapter, ratio, activeIdx, pageOffsetRatio);
+    scheduleGalleryProgressSync(false);
+  }
+
+  /* ===== 作品识别与画廊收录 ===== */
+  function deriveComicIdentity(fileListWithPaths, chapters, overrides = {}) {
+    if (overrides.comicIdOverride && overrides.comicTitleOverride) {
+      return {
+        id: overrides.comicIdOverride,
+        title: overrides.comicTitleOverride,
+        sourceType: overrides.sourceTypeOverride || 'archive'
+      };
+    }
+
+    const hasFolderPaths = fileListWithPaths.some((item) => {
+      const p = (item.relPath || '').replace(/\\/g, '/');
+      return p.includes('/');
     });
+    const archiveItems = fileListWithPaths.filter((item) => isArchiveName(item.file.name));
 
-    saveChapterProgress(chapter.title, ratio);
+    if (hasFolderPaths) {
+      const firstPath = (fileListWithPaths.find((item) => (item.relPath || '').includes('/'))?.relPath || '').replace(
+        /\\/g,
+        '/'
+      );
+      const rootFolder = firstPath.split('/').filter(Boolean)[0] || chapters[0].title;
+      return {
+        id: `folder:${rootFolder}`,
+        title: rootFolder,
+        sourceType: 'folder'
+      };
+    }
+
+    if (archiveItems.length === 1) {
+      const base = stripExtension(archiveItems[0].file.name);
+      return {
+        id: `archive:${base}`,
+        title: base,
+        sourceType: 'archive'
+      };
+    }
+
+    if (archiveItems.length > 1) {
+      const names = archiveItems.map((a) => stripExtension(a.file.name)).sort(naturalCompare);
+      const title = names.length <= 2 ? names.join(' · ') : `${names[0]} 等 ${names.length} 话`;
+      return {
+        id: `archives:${names.join('|')}`,
+        title,
+        sourceType: 'archive'
+      };
+    }
+
+    const firstImgName = (chapters[0] && chapters[0].pages[0] && chapters[0].pages[0].name) || 'local';
+    const title = chapters[0] ? chapters[0].title : '本地图片';
+    return {
+      id: `images:${title}:${firstImgName}:${chapters.reduce((s, c) => s + c.pages.length, 0)}`,
+      title,
+      sourceType: 'images'
+    };
+  }
+
+  async function ensureComicCover(comicId, chapters) {
+    if (!window.ScrollToonGallery || !comicId || !chapters.length || !chapters[0].pages.length) return;
+    try {
+      const existing = await window.ScrollToonGallery.getComic(comicId);
+      if (existing && existing.coverDataUrl) return;
+      const firstBlob = await chapters[0].pages[0].loadBlob();
+      const coverDataUrl = await window.ScrollToonGallery.generateCoverFromBlob(firstBlob);
+      if (coverDataUrl) {
+        await window.ScrollToonGallery.updateComicCover(comicId, coverDataUrl);
+      }
+    } catch (_) {}
   }
 
   /* ===== 文件 / 文件夹 / 压缩包解析 ===== */
-  async function buildChaptersFromFiles(fileListWithPaths) {
+  async function buildChaptersFromFiles(fileListWithPaths, options = {}) {
     const archives = [];
     const groupedImages = new Map();
     let skippedUnsupported = 0;
@@ -589,7 +1106,6 @@
         const entries = await window.ScrollToonZip.parseZipEntries(arch.file);
         if (entries.length === 0) continue;
 
-        // 判断压缩包内部是否还分了多层子目录（且有多话）
         const subGroups = new Map();
         for (const entry of entries) {
           const norm = entry.name.replace(/\\/g, '/');
@@ -640,9 +1156,33 @@
     }
 
     chapters.sort((a, b) => naturalCompare(a.title, b.title));
+    const identity = deriveComicIdentity(fileListWithPaths, chapters, options);
+    state.currentComicId = identity.id;
+    state.currentComicTitle = identity.title;
     state.chapters = chapters;
-    await openChapter(0);
-    showToast(`已加载 ${chapters.length} 个章节，共 ${chapters[0].pages.length} 张图片`);
+
+    let startChapterIndex = 0;
+    if (window.ScrollToonGallery) {
+      const savedRecord = await window.ScrollToonGallery.upsertComicFromSession({
+        id: identity.id,
+        title: identity.title,
+        sourceType: identity.sourceType,
+        chapters,
+        filesWithPaths: options.skipFileCacheWrite ? null : fileListWithPaths
+      });
+      if (
+        savedRecord &&
+        typeof savedRecord.lastChapterIndex === 'number' &&
+        savedRecord.lastChapterIndex >= 0 &&
+        savedRecord.lastChapterIndex < chapters.length
+      ) {
+        startChapterIndex = savedRecord.lastChapterIndex;
+      }
+    }
+
+    await openChapter(startChapterIndex, options.restoreSaved !== false);
+    ensureComicCover(identity.id, chapters);
+    showToast(`已加载「${identity.title}」· 共 ${chapters.length} 话`);
   }
 
   async function collectDroppedEntries(dataTransfer) {
@@ -691,12 +1231,29 @@
     }));
   }
 
-  async function loadDemo() {
+  async function loadDemo(restoreSaved = true) {
     showToast('正在生成示例条漫...', 1500);
     const chapters = await window.ScrollToonDemo.createDemoChapters();
+    const comicId = 'demo:scrolltoon-ep01';
+    const comicTitle = '星穹回廊 (示例)';
+
+    state.currentComicId = comicId;
+    state.currentComicTitle = comicTitle;
     state.chapters = chapters;
-    await openChapter(0, false);
-    showToast('示例条漫已就绪，请滚动测试零缝隙拼接与下方调宽滑块');
+
+    if (window.ScrollToonGallery) {
+      await window.ScrollToonGallery.upsertComicFromSession({
+        id: comicId,
+        title: comicTitle,
+        sourceType: 'demo',
+        chapters,
+        filesWithPaths: null
+      });
+    }
+
+    await openChapter(0, restoreSaved);
+    ensureComicCover(comicId, chapters);
+    showToast('示例条漫已就绪，已自动收录到画廊并保留阅读进度');
   }
 
   /* ===== 事件绑定 ===== */
@@ -714,7 +1271,31 @@
       btn.addEventListener('click', () => switchSidebarTab(btn.dataset.tab));
     });
 
-    els.btnHome.addEventListener('click', () => showWelcome());
+    els.btnLocatePage.addEventListener('click', () => {
+      scrollSidebarActivePageIntoView(false);
+      if (isReaderVisible()) {
+        jumpToPage(state.activePageIndex, { closeSidebarOnMobile: false, scrollSidebar: true });
+      }
+    });
+
+    els.btnHome.addEventListener('click', () => showWelcome(true));
+    els.btnGallery.addEventListener('click', () => {
+      if (isReaderVisible()) {
+        showWelcome(true);
+      } else if (state.chapters.length > 0 && state.currentChapterIndex >= 0) {
+        resumeCurrentReading();
+      } else {
+        els.readerViewport.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    });
+    els.btnResumeCurrent.addEventListener('click', () => resumeCurrentReading());
+
+    els.btnClearGallery.addEventListener('click', async () => {
+      if (!window.ScrollToonGallery) return;
+      await window.ScrollToonGallery.clearAll();
+      renderGallery();
+      showToast('已清空画廊记录');
+    });
 
     const triggerFolder = () => {
       els.inputFolder.value = '';
@@ -729,7 +1310,7 @@
     els.welcomeFolderBtn.addEventListener('click', triggerFolder);
     els.btnOpenArchive.addEventListener('click', triggerArchive);
     els.welcomeArchiveBtn.addEventListener('click', triggerArchive);
-    els.welcomeDemoBtn.addEventListener('click', loadDemo);
+    els.welcomeDemoBtn.addEventListener('click', () => loadDemo(true));
 
     els.inputFolder.addEventListener('change', (e) => {
       const files = Array.from(e.target.files || []).map((file) => ({
@@ -750,12 +1331,12 @@
     // 章节切换
     els.chapterSelect.addEventListener('change', (e) => {
       const idx = Number(e.target.value);
-      if (!Number.isNaN(idx)) openChapter(idx);
+      if (!Number.isNaN(idx)) openChapter(idx, true);
     });
-    els.btnPrevChapter.addEventListener('click', () => openChapter(state.currentChapterIndex - 1));
-    els.btnNextChapter.addEventListener('click', () => openChapter(state.currentChapterIndex + 1));
-    els.btnEndPrev.addEventListener('click', () => openChapter(state.currentChapterIndex - 1));
-    els.btnEndNext.addEventListener('click', () => openChapter(state.currentChapterIndex + 1));
+    els.btnPrevChapter.addEventListener('click', () => openChapter(state.currentChapterIndex - 1, true));
+    els.btnNextChapter.addEventListener('click', () => openChapter(state.currentChapterIndex + 1, true));
+    els.btnEndPrev.addEventListener('click', () => openChapter(state.currentChapterIndex - 1, true));
+    els.btnEndNext.addEventListener('click', () => openChapter(state.currentChapterIndex + 1, true));
     els.btnEndTop.addEventListener('click', () => {
       els.readerViewport.scrollTo({ top: 0, behavior: 'smooth' });
     });
@@ -776,6 +1357,7 @@
 
     // 进度条拖动
     els.progressSlider.addEventListener('input', (e) => {
+      cancelJumpStabilizer();
       const ratio = Number(e.target.value) / 1000;
       const max = Math.max(1, els.readerViewport.scrollHeight - els.readerViewport.clientHeight);
       els.readerViewport.scrollTop = ratio * max;
@@ -785,6 +1367,7 @@
     els.readerViewport.addEventListener(
       'scroll',
       () => {
+        if (!isReaderVisible()) return;
         if (state.scrollRafPending) return;
         state.scrollRafPending = true;
         requestAnimationFrame(() => {
@@ -820,6 +1403,20 @@
     els.btnCloseHelp.addEventListener('click', () => toggleHelpModal(false));
     els.helpModal.addEventListener('click', (e) => {
       if (e.target === els.helpModal) toggleHelpModal(false);
+    });
+
+    // 页面隐藏或关闭前同步保存进度
+    window.addEventListener('beforeunload', () => {
+      if (isReaderVisible()) {
+        updateScrollMetrics();
+        scheduleGalleryProgressSync(true);
+      }
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden' && isReaderVisible()) {
+        updateScrollMetrics();
+        scheduleGalleryProgressSync(true);
+      }
     });
 
     // 全局拖拽支持
@@ -878,10 +1475,12 @@
         toggleHud();
       } else if (key === 'c') {
         toggleSidebar();
+      } else if (key === 'g') {
+        els.btnGallery.click();
       } else if (key === 't') {
         cycleTheme();
       } else if (key === 'a') {
-        if (state.currentChapterIndex >= 0) setAutoScroll(!state.autoScroll);
+        if (isReaderVisible()) setAutoScroll(!state.autoScroll);
       } else if (key === 'w') {
         applyWidth(state.width, !state.fitFull);
       } else if (key === 'f') {
@@ -891,13 +1490,15 @@
       } else if (e.key === ']' || e.key === '=') {
         applyWidth(state.width + 40, false);
       } else if (e.key === 'ArrowLeft') {
-        if (state.currentChapterIndex > 0) openChapter(state.currentChapterIndex - 1);
+        if (isReaderVisible() && state.currentChapterIndex > 0) {
+          openChapter(state.currentChapterIndex - 1, true);
+        }
       } else if (e.key === 'ArrowRight') {
-        if (state.currentChapterIndex >= 0 && state.currentChapterIndex < state.chapters.length - 1) {
-          openChapter(state.currentChapterIndex + 1);
+        if (isReaderVisible() && state.currentChapterIndex < state.chapters.length - 1) {
+          openChapter(state.currentChapterIndex + 1, true);
         }
       } else if (e.key === ' ') {
-        if (state.currentChapterIndex >= 0) {
+        if (isReaderVisible()) {
           e.preventDefault();
           const step = els.readerViewport.clientHeight * 0.82;
           els.readerViewport.scrollBy({
@@ -907,6 +1508,8 @@
         }
       }
     });
+
+    renderGallery();
   }
 
   document.addEventListener('DOMContentLoaded', bindEvents);

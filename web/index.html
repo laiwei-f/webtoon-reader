@@ -147,7 +147,14 @@
               <h2>我的条漫画廊</h2>
               <span id="gallery-count" class="gallery-count">0 部作品</span>
             </div>
-            <button id="btn-clear-gallery" class="ghost-btn gallery-clear-btn hidden" title="清空画廊记录与缓存">清空画廊</button>
+            <div class="gallery-controls">
+              <label class="gallery-height-control" for="gallery-height-slider" title="调整画廊卡片高度">
+                <span class="control-label">卡片高度</span>
+                <input id="gallery-height-slider" type="range" min="180" max="480" step="10" value="280" />
+                <span id="gallery-height-value" class="metric-badge gallery-height-readout">280px</span>
+              </label>
+              <button id="btn-clear-gallery" class="ghost-btn gallery-clear-btn hidden" title="清空画廊记录与缓存">清空画廊</button>
+            </div>
           </div>
           <div id="gallery-grid" class="gallery-grid">
             <div class="gallery-empty">

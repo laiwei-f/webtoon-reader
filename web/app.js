@@ -45,6 +45,8 @@
     resumeBannerMeta: document.getElementById('resume-banner-meta'),
     btnResumeCurrent: document.getElementById('btn-resume-current'),
     galleryCount: document.getElementById('gallery-count'),
+    galleryHeightSlider: document.getElementById('gallery-height-slider'),
+    galleryHeightValue: document.getElementById('gallery-height-value'),
     btnClearGallery: document.getElementById('btn-clear-gallery'),
     galleryGrid: document.getElementById('gallery-grid'),
     inputFolder: document.getElementById('input-folder'),
@@ -84,7 +86,10 @@
     chapters: [],
     currentChapterIndex: -1,
     activePageIndex: 0,
+    activePageOffsetRatio: 0,
     activeScrollRatio: 0,
+    savedReaderScrollTop: 0,
+    isRestoringChapter: false,
     activeBlobUrls: [],
     loadGeneration: 0,
     observer: null,
@@ -95,6 +100,7 @@
     progressPersistTimer: null,
     width: 780,
     fitFull: false,
+    galleryCardHeight: 280,
     theme: 'dark',
     autoScroll: false,
     autoScrollSpeed: 2,
@@ -160,6 +166,9 @@
       if (typeof prefs.autoScrollSpeed === 'number') {
         state.autoScrollSpeed = prefs.autoScrollSpeed;
       }
+      if (typeof prefs.galleryCardHeight === 'number' && prefs.galleryCardHeight >= 180 && prefs.galleryCardHeight <= 480) {
+        state.galleryCardHeight = prefs.galleryCardHeight;
+      }
     } catch (_) {}
   }
 
@@ -170,6 +179,7 @@
         JSON.stringify({
           width: state.width,
           fitFull: state.fitFull,
+          galleryCardHeight: state.galleryCardHeight,
           theme: state.theme,
           autoScrollSpeed: state.autoScrollSpeed
         })
@@ -225,32 +235,58 @@
     }
   }
 
-  function scheduleGalleryProgressSync(immediate = false) {
-    const comicId = state.currentComicId;
+  function buildCurrentProgressPatch() {
     const chapter = state.chapters[state.currentChapterIndex];
-    if (!comicId || !chapter || !window.ScrollToonGallery) return;
-
-    const patch = {
+    if (!chapter) return null;
+    return {
       chapterIndex: state.currentChapterIndex,
       chapterTitle: chapter.title,
       chapterKey: getChapterKey(chapter),
       pageIndex: state.activePageIndex,
       pageTotal: chapter.pages.length,
+      pageOffsetRatio: state.activePageOffsetRatio,
       scrollRatio: state.activeScrollRatio
     };
+  }
+
+  function scheduleGalleryProgressSync(immediate = false) {
+    const comicId = state.currentComicId;
+    const patch = buildCurrentProgressPatch();
+    if (!comicId || !patch || !window.ScrollToonGallery) {
+      return Promise.resolve(null);
+    }
 
     if (immediate) {
       clearTimeout(state.progressPersistTimer);
       state.progressPersistTimer = null;
-      window.ScrollToonGallery.updateComicProgress(comicId, patch).catch(() => {});
-      return;
+      return window.ScrollToonGallery.updateComicProgress(comicId, patch).catch(() => null);
     }
 
-    if (state.progressPersistTimer) return;
+    if (state.progressPersistTimer) return Promise.resolve(null);
     state.progressPersistTimer = setTimeout(() => {
       state.progressPersistTimer = null;
-      window.ScrollToonGallery.updateComicProgress(comicId, patch).catch(() => {});
-    }, 320);
+      const latestComicId = state.currentComicId;
+      const latestPatch = buildCurrentProgressPatch();
+      if (latestComicId && latestPatch && window.ScrollToonGallery) {
+        window.ScrollToonGallery.updateComicProgress(latestComicId, latestPatch).catch(() => {});
+      }
+    }, 260);
+    return Promise.resolve(null);
+  }
+
+  function applyGalleryCardHeight(height) {
+    const clamped = Math.max(180, Math.min(480, Math.round(height / 10) * 10));
+    state.galleryCardHeight = clamped;
+    if (els.galleryGrid) {
+      els.galleryGrid.style.setProperty('--gallery-card-height', `${clamped}px`);
+    }
+    if (els.galleryHeightSlider) {
+      els.galleryHeightSlider.value = String(clamped);
+    }
+    if (els.galleryHeightValue) {
+      els.galleryHeightValue.textContent = `${clamped}px`;
+    }
+    savePrefs();
   }
 
   /* ===== 外观与宽度控制 ===== */
@@ -669,15 +705,28 @@
 
   function resumeCurrentReading() {
     if (state.chapters.length === 0 || state.currentChapterIndex < 0) return;
+    state.isRestoringChapter = true;
     els.welcomeScreen.classList.add('hidden');
     els.stripWrapper.classList.remove('hidden');
-    updateScrollMetrics();
+
+    const targetSlot = state.slotElements[state.activePageIndex];
+    if (state.savedReaderScrollTop > 0) {
+      els.readerViewport.scrollTop = state.savedReaderScrollTop;
+    } else if (targetSlot && (state.activePageIndex > 0 || state.activePageOffsetRatio > 0)) {
+      alignViewportToSlot(targetSlot, state.activePageOffsetRatio);
+    }
+
+    requestAnimationFrame(() => {
+      state.isRestoringChapter = false;
+      updateScrollMetrics();
+    });
   }
 
-  function showWelcome(keepActiveSession = true) {
+  async function showWelcome(keepActiveSession = true) {
     if (isReaderVisible()) {
       updateScrollMetrics();
-      scheduleGalleryProgressSync(true);
+      state.savedReaderScrollTop = els.readerViewport.scrollTop;
+      await scheduleGalleryProgressSync(true);
     }
 
     setAutoScroll(false);
@@ -691,7 +740,9 @@
       state.chapters = [];
       state.currentChapterIndex = -1;
       state.activePageIndex = 0;
+      state.activePageOffsetRatio = 0;
       state.activeScrollRatio = 0;
+      state.savedReaderScrollTop = 0;
       els.currentTitle.textContent = '未加载漫画';
       els.chapterSelect.innerHTML = '<option value="">暂无章节</option>';
       els.chapterSelect.disabled = true;
@@ -707,7 +758,7 @@
     els.stripWrapper.classList.add('hidden');
     els.readerViewport.scrollTop = 0;
     updateResumeBanner();
-    renderGallery();
+    await renderGallery();
   }
 
   function renderSidebarLists() {
@@ -841,10 +892,18 @@
   async function openChapter(index, restoreSaved = true) {
     if (index < 0 || index >= state.chapters.length) return;
 
+    if (isReaderVisible()) {
+      updateScrollMetrics();
+      await scheduleGalleryProgressSync(true);
+    }
+
     cleanupActiveChapter();
+    state.isRestoringChapter = true;
     state.currentChapterIndex = index;
     state.activePageIndex = 0;
+    state.activePageOffsetRatio = 0;
     state.activeScrollRatio = 0;
+    state.savedReaderScrollTop = 0;
     const chapter = state.chapters[index];
     const gen = state.loadGeneration;
 
@@ -891,7 +950,10 @@
     state.slotElements.forEach((slot) => state.observer.observe(slot));
 
     const saved = restoreSaved ? await getSavedChapterProgress(state.currentComicId, chapter) : null;
-    if (gen !== state.loadGeneration) return;
+    if (gen !== state.loadGeneration) {
+      state.isRestoringChapter = false;
+      return;
+    }
 
     const targetPage =
       saved && typeof saved.pageIndex === 'number' && saved.pageIndex >= 0 && saved.pageIndex < chapter.pages.length
@@ -907,10 +969,13 @@
     }
 
     await Promise.all(Array.from(initialBatch).map((i) => loadSlot(i, gen)));
-    if (gen !== state.loadGeneration) return;
+    if (gen !== state.loadGeneration) {
+      state.isRestoringChapter = false;
+      return;
+    }
 
-    if (saved && (targetPage > 0 || (saved.ratio && saved.ratio > 0.02))) {
-      if (targetPage > 0 && state.slotElements[targetPage]) {
+    if (saved && (targetPage > 0 || targetOffsetRatio > 0.01 || (saved.ratio && saved.ratio > 0.01))) {
+      if (state.slotElements[targetPage] && (targetPage > 0 || targetOffsetRatio > 0.01)) {
         pinSlotDuringLazyLoads(state.slotElements[targetPage], gen, targetOffsetRatio, 1800);
       } else {
         const max = Math.max(1, els.readerViewport.scrollHeight - els.readerViewport.clientHeight);
@@ -920,12 +985,13 @@
       els.readerViewport.scrollTop = 0;
     }
 
+    state.isRestoringChapter = false;
     updateScrollMetrics();
-    scheduleGalleryProgressSync(true);
+    await scheduleGalleryProgressSync(true);
   }
 
   function updateScrollMetrics() {
-    if (!isReaderVisible()) return;
+    if (!isReaderVisible() || state.isRestoringChapter) return;
     const chapter = state.chapters[state.currentChapterIndex];
     if (!chapter || state.slotElements.length === 0) return;
 
@@ -940,20 +1006,26 @@
 
     const vpRect = vp.getBoundingClientRect();
     const hudOffset = getHudTopOffset();
-    const probeY = vpRect.top + hudOffset + Math.min(160, Math.max(28, vpRect.height * 0.2));
+    const anchorY = vpRect.top + hudOffset;
+    const probeY = anchorY + Math.min(160, Math.max(28, vpRect.height * 0.2));
     let activeIdx = 0;
     let pageOffsetRatio = 0;
 
     if (vp.scrollTop + vp.clientHeight >= vp.scrollHeight - 6) {
       activeIdx = state.slotElements.length - 1;
-      pageOffsetRatio = 0.5;
+      const lastRect = state.slotElements[activeIdx].getBoundingClientRect();
+      if (lastRect.height > 0 && lastRect.top < anchorY) {
+        pageOffsetRatio = Math.max(0, Math.min(0.92, (anchorY - lastRect.top) / lastRect.height));
+      }
     } else {
       for (let i = 0; i < state.slotElements.length; i++) {
         const rect = state.slotElements[i].getBoundingClientRect();
         if (rect.top <= probeY) {
           activeIdx = i;
-          if (rect.height > 0) {
-            pageOffsetRatio = Math.max(0, Math.min(0.95, (probeY - rect.top) / rect.height));
+          if (rect.height > 0 && rect.top < anchorY) {
+            pageOffsetRatio = Math.max(0, Math.min(0.92, (anchorY - rect.top) / rect.height));
+          } else {
+            pageOffsetRatio = 0;
           }
         } else {
           break;
@@ -961,6 +1033,7 @@
       }
     }
 
+    state.activePageOffsetRatio = pageOffsetRatio;
     const prevActive = state.activePageIndex;
     setActivePageIndicator(activeIdx, chapter.pages.length);
 
@@ -1046,6 +1119,9 @@
       const coverDataUrl = await window.ScrollToonGallery.generateCoverFromBlob(firstBlob);
       if (coverDataUrl) {
         await window.ScrollToonGallery.updateComicCover(comicId, coverDataUrl);
+        if (!els.welcomeScreen.classList.contains('hidden')) {
+          renderGallery();
+        }
       }
     } catch (_) {}
   }
@@ -1262,6 +1338,7 @@
     applyTheme(state.theme, false);
     els.autoscrollSpeed.value = String(state.autoScrollSpeed);
     applyWidth(state.width, state.fitFull);
+    applyGalleryCardHeight(state.galleryCardHeight);
 
     els.btnSidebar.addEventListener('click', () => toggleSidebar());
     els.btnCloseSidebar.addEventListener('click', () => toggleSidebar(false));
@@ -1289,6 +1366,12 @@
       }
     });
     els.btnResumeCurrent.addEventListener('click', () => resumeCurrentReading());
+
+    if (els.galleryHeightSlider) {
+      els.galleryHeightSlider.addEventListener('input', (e) => {
+        applyGalleryCardHeight(Number(e.target.value));
+      });
+    }
 
     els.btnClearGallery.addEventListener('click', async () => {
       if (!window.ScrollToonGallery) return;

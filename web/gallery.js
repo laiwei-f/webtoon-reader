@@ -181,6 +181,8 @@
         existing && typeof existing.lastPageTotal === 'number'
           ? existing.lastPageTotal
           : (chapters[0] && chapters[0].pages.length) || 0,
+      lastPageOffsetRatio:
+        existing && typeof existing.lastPageOffsetRatio === 'number' ? existing.lastPageOffsetRatio : 0,
       lastScrollRatio: existing && typeof existing.lastScrollRatio === 'number' ? existing.lastScrollRatio : 0,
       chapterProgress: (existing && existing.chapterProgress) || {},
       hasCachedFiles,
@@ -212,6 +214,7 @@
       chapterProgress[patch.chapterKey] = {
         ratio: Math.max(0, Math.min(1, patch.scrollRatio || 0)),
         pageIndex: Math.max(0, patch.pageIndex || 0),
+        pageOffsetRatio: Math.max(0, Math.min(1, patch.pageOffsetRatio || 0)),
         updatedAt: now
       };
     }
@@ -222,6 +225,10 @@
       lastChapterTitle: patch.chapterTitle || existing.lastChapterTitle,
       lastPageIndex: typeof patch.pageIndex === 'number' ? patch.pageIndex : existing.lastPageIndex,
       lastPageTotal: typeof patch.pageTotal === 'number' ? patch.pageTotal : existing.lastPageTotal,
+      lastPageOffsetRatio:
+        typeof patch.pageOffsetRatio === 'number'
+          ? Math.max(0, Math.min(1, patch.pageOffsetRatio))
+          : existing.lastPageOffsetRatio || 0,
       lastScrollRatio:
         typeof patch.scrollRatio === 'number'
           ? Math.max(0, Math.min(1, patch.scrollRatio))
@@ -290,8 +297,8 @@
         img.src = url;
       });
 
-      const targetW = 240;
-      const targetH = 320;
+      const targetW = 360;
+      const targetH = 540;
       const canvas = document.createElement('canvas');
       canvas.width = targetW;
       canvas.height = targetH;
@@ -302,7 +309,7 @@
       const srcW = img.naturalWidth || img.width;
       const srcH = img.naturalHeight || img.height;
       if (srcW > 0 && srcH > 0) {
-        // 条漫通常很长，取顶部 3:4 区域作为封面，若较扁则等比居中铺满
+        // 条漫通常很长，取顶部区域铺满封面，若较扁则等比居中裁切
         const targetAspect = targetW / targetH;
         const srcAspect = srcW / srcH;
         let sx = 0;
@@ -310,17 +317,15 @@
         let sw = srcW;
         let sh = srcH;
         if (srcAspect < targetAspect) {
-          // 竖长条漫：从顶部截取
           sh = Math.min(srcH, Math.round(srcW / targetAspect));
         } else {
-          // 横图：居中裁切
           sw = Math.min(srcW, Math.round(srcH * targetAspect));
           sx = Math.round((srcW - sw) / 2);
         }
         ctx.drawImage(img, sx, sy, sw, sh, 0, 0, targetW, targetH);
       }
 
-      return canvas.toDataURL('image/jpeg', 0.78);
+      return canvas.toDataURL('image/jpeg', 0.82);
     } catch (_) {
       return '';
     } finally {

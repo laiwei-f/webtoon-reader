@@ -51,11 +51,19 @@
     galleryGrid: document.getElementById('gallery-grid'),
     inputFolder: document.getElementById('input-folder'),
     inputFiles: document.getElementById('input-files'),
+    inputCoverImage: document.getElementById('input-cover-image'),
     btnTheme: document.getElementById('btn-theme'),
     btnFullscreen: document.getElementById('btn-fullscreen'),
     btnHelp: document.getElementById('btn-help'),
     btnCloseHelp: document.getElementById('btn-close-help'),
     helpModal: document.getElementById('help-modal'),
+    coverModal: document.getElementById('cover-modal'),
+    coverModalTitle: document.getElementById('cover-modal-title'),
+    btnCloseCover: document.getElementById('btn-close-cover'),
+    coverChapterSelect: document.getElementById('cover-chapter-select'),
+    btnUploadCover: document.getElementById('btn-upload-cover'),
+    coverPickerStatus: document.getElementById('cover-picker-status'),
+    coverPickerGrid: document.getElementById('cover-picker-grid'),
     readerViewport: document.getElementById('reader-viewport'),
     welcomeScreen: document.getElementById('welcome-screen'),
     stripWrapper: document.getElementById('strip-wrapper'),
@@ -108,7 +116,11 @@
     autoScrollLastTime: 0,
     toastTimer: null,
     scrollRafPending: false,
-    dragDepth: 0
+    dragDepth: 0,
+    coverPickerComicId: '',
+    coverPickerChapters: [],
+    coverPickerBlobUrls: [],
+    coverPickerSessionGen: 0
   };
 
   /* ===== 工具函数 ===== */
@@ -600,6 +612,20 @@
       sourceBadge.textContent = sourceLabel;
       cover.appendChild(sourceBadge);
 
+      const actions = document.createElement('div');
+      actions.className = 'gallery-card-actions';
+
+      const coverBtn = document.createElement('button');
+      coverBtn.className = 'gallery-cover-btn';
+      coverBtn.title = '自定义封面图片';
+      coverBtn.setAttribute('aria-label', `为 ${comic.title} 自定义封面`);
+      coverBtn.innerHTML =
+        '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><polyline points="21 15 16 10 5 21"></polyline></svg>';
+      coverBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openCoverPickerModal(comic);
+      });
+
       const delBtn = document.createElement('button');
       delBtn.className = 'gallery-delete-btn';
       delBtn.title = '从画廊移除';
@@ -615,7 +641,10 @@
         renderGallery();
         showToast(`已从画廊移除「${comic.title}」`);
       });
-      cover.appendChild(delBtn);
+
+      actions.appendChild(coverBtn);
+      actions.appendChild(delBtn);
+      cover.appendChild(actions);
 
       const track = document.createElement('div');
       track.className = 'gallery-progress-track';
@@ -795,8 +824,12 @@
         btn.dataset.pageIndex = String(idx);
         btn.innerHTML =
           `<span class="list-item-main"><span class="page-dot"></span><span class="list-item-name"></span></span>` +
-          `<span class="list-item-right"><span class="list-item-tag">当前</span><span class="list-item-meta">#${idx + 1}</span></span>`;
+          `<span class="list-item-right"><button type="button" class="list-item-cover-btn" title="设为作品封面">设为封面</button><span class="list-item-tag">当前</span><span class="list-item-meta">#${idx + 1}</span></span>`;
         btn.querySelector('.list-item-name').textContent = p.name.split('/').pop();
+        btn.querySelector('.list-item-cover-btn').addEventListener('click', (e) => {
+          e.stopPropagation();
+          setPageBlobAsCover(state.currentComicId, p);
+        });
         btn.addEventListener('click', () => {
           jumpToPage(idx, { closeSidebarOnMobile: true, scrollSidebar: true });
         });
@@ -1114,11 +1147,11 @@
     if (!window.ScrollToonGallery || !comicId || !chapters.length || !chapters[0].pages.length) return;
     try {
       const existing = await window.ScrollToonGallery.getComic(comicId);
-      if (existing && existing.coverDataUrl) return;
+      if (existing && existing.coverDataUrl && (existing.isCustomCover || existing.coverVersion === 2)) return;
       const firstBlob = await chapters[0].pages[0].loadBlob();
       const coverDataUrl = await window.ScrollToonGallery.generateCoverFromBlob(firstBlob);
       if (coverDataUrl) {
-        await window.ScrollToonGallery.updateComicCover(comicId, coverDataUrl);
+        await window.ScrollToonGallery.updateComicCover(comicId, coverDataUrl, false);
         if (!els.welcomeScreen.classList.contains('hidden')) {
           renderGallery();
         }
@@ -1126,8 +1159,144 @@
     } catch (_) {}
   }
 
+  async function setPageBlobAsCover(comicId, pageOrBlob) {
+    if (!window.ScrollToonGallery || !comicId || !pageOrBlob) return;
+    try {
+      const blob = typeof pageOrBlob.loadBlob === 'function' ? await pageOrBlob.loadBlob() : pageOrBlob;
+      const coverDataUrl = await window.ScrollToonGallery.generateCoverFromBlob(blob);
+      if (!coverDataUrl) {
+        showToast('生成封面失败，请换一张图片重试');
+        return;
+      }
+      await window.ScrollToonGallery.updateComicCover(comicId, coverDataUrl, true);
+      if (!els.welcomeScreen.classList.contains('hidden')) {
+        await renderGallery();
+      }
+      showToast('已更新自定义封面');
+    } catch (_) {
+      showToast('设置封面失败');
+    }
+  }
+
+  function clearCoverPickerUrls() {
+    state.coverPickerBlobUrls.forEach((u) => URL.revokeObjectURL(u));
+    state.coverPickerBlobUrls = [];
+  }
+
+  function closeCoverPickerModal() {
+    state.coverPickerSessionGen += 1;
+    clearCoverPickerUrls();
+    state.coverPickerComicId = '';
+    state.coverPickerChapters = [];
+    els.coverPickerGrid.innerHTML = '';
+    els.coverModal.classList.add('hidden');
+  }
+
+  async function renderCoverPickerChapter(chapterIndex) {
+    const gen = state.coverPickerSessionGen;
+    clearCoverPickerUrls();
+    els.coverPickerGrid.innerHTML = '';
+
+    const chapter = state.coverPickerChapters[chapterIndex];
+    if (!chapter || !chapter.pages.length) {
+      els.coverPickerStatus.textContent = '该章节暂无可选图片，可直接点击右侧「选择本地图片作为封面」';
+      return;
+    }
+
+    const previewLimit = Math.min(chapter.pages.length, 48);
+    els.coverPickerStatus.textContent =
+      chapter.pages.length > previewLimit
+        ? `点击任意图片设为封面（当前展示前 ${previewLimit} / ${chapter.pages.length} 张）：`
+        : `点击任意图片设为封面（共 ${chapter.pages.length} 张）：`;
+
+    for (let i = 0; i < previewLimit; i++) {
+      if (gen !== state.coverPickerSessionGen) return;
+      const page = chapter.pages[i];
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'cover-picker-item';
+      item.title = page.name;
+
+      const label = document.createElement('span');
+      label.className = 'cover-picker-label';
+      label.textContent = `#${i + 1}`;
+      item.appendChild(label);
+
+      item.addEventListener('click', async () => {
+        const targetComicId = state.coverPickerComicId;
+        await setPageBlobAsCover(targetComicId, page);
+        closeCoverPickerModal();
+      });
+
+      els.coverPickerGrid.appendChild(item);
+
+      // 异步加载缩略图
+      page
+        .loadBlob()
+        .then((blob) => {
+          if (gen !== state.coverPickerSessionGen || !item.isConnected) return;
+          const url = URL.createObjectURL(blob);
+          state.coverPickerBlobUrls.push(url);
+          const img = document.createElement('img');
+          img.src = url;
+          img.alt = page.name;
+          img.loading = 'lazy';
+          item.insertBefore(img, label);
+        })
+        .catch(() => {});
+    }
+  }
+
+  async function openCoverPickerModal(comic) {
+    if (!comic) return;
+    state.coverPickerSessionGen += 1;
+    const gen = state.coverPickerSessionGen;
+    clearCoverPickerUrls();
+    state.coverPickerComicId = comic.id;
+    state.coverPickerChapters = [];
+
+    els.coverModalTitle.textContent = `自定义封面 · ${comic.title}`;
+    els.coverChapterSelect.innerHTML = '';
+    els.coverChapterSelect.disabled = true;
+    els.coverPickerGrid.innerHTML = '';
+    els.coverPickerStatus.textContent = '正在加载可选图片...';
+    els.coverModal.classList.remove('hidden');
+
+    let chapters = [];
+    if (comic.id === state.currentComicId && state.chapters.length > 0) {
+      chapters = state.chapters;
+    } else if (comic.sourceType === 'demo') {
+      chapters = await window.ScrollToonDemo.createDemoChapters();
+    } else if (window.ScrollToonGallery) {
+      const cachedFiles = await window.ScrollToonGallery.loadComicFiles(comic.id);
+      if (cachedFiles && cachedFiles.length > 0) {
+        const parsed = await parseChaptersFromFiles(cachedFiles);
+        chapters = parsed.chapters;
+      }
+    }
+
+    if (gen !== state.coverPickerSessionGen) return;
+
+    state.coverPickerChapters = chapters;
+    if (chapters.length === 0) {
+      els.coverPickerStatus.textContent = '该作品未缓存内部图片，请点击右侧「选择本地图片作为封面」上传任意图片。';
+      return;
+    }
+
+    chapters.forEach((ch, idx) => {
+      const opt = document.createElement('option');
+      opt.value = String(idx);
+      opt.textContent = `${ch.title} (${ch.pages.length} 张)`;
+      els.coverChapterSelect.appendChild(opt);
+    });
+    els.coverChapterSelect.disabled = chapters.length <= 1;
+    const defaultIdx = Math.min(comic.lastChapterIndex || 0, chapters.length - 1);
+    els.coverChapterSelect.value = String(defaultIdx);
+    await renderCoverPickerChapter(defaultIdx);
+  }
+
   /* ===== 文件 / 文件夹 / 压缩包解析 ===== */
-  async function buildChaptersFromFiles(fileListWithPaths, options = {}) {
+  async function parseChaptersFromFiles(fileListWithPaths) {
     const archives = [];
     const groupedImages = new Map();
     let skippedUnsupported = 0;
@@ -1222,6 +1391,13 @@
       }
     }
 
+    chapters.sort((a, b) => naturalCompare(a.title, b.title));
+    return { chapters, skippedUnsupported };
+  }
+
+  async function buildChaptersFromFiles(fileListWithPaths, options = {}) {
+    const { chapters, skippedUnsupported } = await parseChaptersFromFiles(fileListWithPaths);
+
     if (chapters.length === 0) {
       if (skippedUnsupported > 0) {
         showToast('暂仅原生支持 .zip / .cbz 压缩包与图片文件夹，RAR/7Z 请先转为 ZIP 或解压后拖入', 3600);
@@ -1230,8 +1406,6 @@
       }
       return;
     }
-
-    chapters.sort((a, b) => naturalCompare(a.title, b.title));
     const identity = deriveComicIdentity(fileListWithPaths, chapters, options);
     state.currentComicId = identity.id;
     state.currentComicTitle = identity.title;
@@ -1488,6 +1662,26 @@
       if (e.target === els.helpModal) toggleHelpModal(false);
     });
 
+    els.btnCloseCover.addEventListener('click', closeCoverPickerModal);
+    els.coverModal.addEventListener('click', (e) => {
+      if (e.target === els.coverModal) closeCoverPickerModal();
+    });
+    els.coverChapterSelect.addEventListener('change', (e) => {
+      const idx = Number(e.target.value);
+      if (!Number.isNaN(idx)) renderCoverPickerChapter(idx);
+    });
+    els.btnUploadCover.addEventListener('click', () => {
+      els.inputCoverImage.value = '';
+      els.inputCoverImage.click();
+    });
+    els.inputCoverImage.addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      const comicId = state.coverPickerComicId;
+      if (!file || !comicId) return;
+      await setPageBlobAsCover(comicId, file);
+      closeCoverPickerModal();
+    });
+
     // 页面隐藏或关闭前同步保存进度
     window.addEventListener('beforeunload', () => {
       if (isReaderVisible()) {
@@ -1543,6 +1737,7 @@
 
       if (e.key === 'Escape') {
         toggleHelpModal(false);
+        closeCoverPickerModal();
         toggleSidebar(false);
         return;
       }

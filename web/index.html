@@ -97,6 +97,7 @@
   <!-- 隐藏文件选择器 -->
   <input id="input-folder" type="file" webkitdirectory directory multiple hidden />
   <input id="input-files" type="file" accept=".zip,.cbz,image/*" multiple hidden />
+  <input id="input-cover-image" type="file" accept="image/*" hidden />
 
   <!-- 左侧章节与图片目录抽屉 -->
   <aside id="sidebar" class="sidebar" aria-hidden="true">
@@ -335,6 +336,36 @@
         <p class="modal-note">
           支持格式：<code>.jpg</code> <code>.jpeg</code> <code>.png</code> <code>.webp</code> <code>.gif</code> <code>.avif</code> <code>.bmp</code>；压缩包支持 <code>.zip</code> 与 <code>.cbz</code>（兼容 UTF-8 与中文 GBK 文件名）。
         </p>
+      </div>
+    </div>
+  </div>
+
+  <!-- 自定义封面弹窗 -->
+  <div id="cover-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card cover-modal-card">
+      <div class="modal-header">
+        <h3 id="cover-modal-title">自定义作品封面</h3>
+        <button id="btn-close-cover" class="icon-btn" aria-label="关闭">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <div class="modal-body cover-modal-body">
+        <div class="cover-modal-toolbar">
+          <select id="cover-chapter-select" class="chapter-select cover-chapter-select" title="选择章节"></select>
+          <button id="btn-upload-cover" class="secondary-btn cover-upload-btn">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+              <circle cx="8.5" cy="8.5" r="1.5"></circle>
+              <polyline points="21 15 16 10 5 21"></polyline>
+            </svg>
+            选择本地图片作为封面
+          </button>
+        </div>
+        <div id="cover-picker-status" class="cover-picker-status">正在读取章节图片...</div>
+        <div id="cover-picker-grid" class="cover-picker-grid"></div>
       </div>
     </div>
   </div>

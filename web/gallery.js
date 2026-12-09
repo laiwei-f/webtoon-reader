@@ -166,6 +166,8 @@
       title,
       sourceType,
       coverDataUrl: coverDataUrl || (existing && existing.coverDataUrl) || '',
+      isCustomCover: existing ? Boolean(existing.isCustomCover) : false,
+      coverVersion: existing && existing.coverVersion ? existing.coverVersion : 2,
       chapterCount: chapters.length,
       totalPages,
       lastChapterIndex:
@@ -194,12 +196,15 @@
     return record;
   }
 
-  async function updateComicCover(comicId, coverDataUrl) {
+  async function updateComicCover(comicId, coverDataUrl, isCustom = false) {
     if (!comicId || !coverDataUrl) return;
     const existing = await getComic(comicId);
     if (!existing) return;
-    if (existing.coverDataUrl === coverDataUrl) return;
     existing.coverDataUrl = coverDataUrl;
+    existing.coverVersion = 2;
+    if (isCustom) {
+      existing.isCustomCover = true;
+    }
     await saveComicRecord(existing);
   }
 
@@ -297,35 +302,25 @@
         img.src = url;
       });
 
-      const targetW = 360;
-      const targetH = 540;
+      const srcW = img.naturalWidth || img.width;
+      const srcH = img.naturalHeight || img.height;
+      if (!srcW || !srcH) return '';
+
+      // 保持横向 100% 宽度显示到边界，不裁切左右边缘；长条漫取顶部区域
+      const targetW = 420;
+      const maxHeightRatio = 1.6;
+      const sh = Math.min(srcH, Math.round(srcW * maxHeightRatio));
+      const targetH = Math.max(160, Math.round((targetW * sh) / srcW));
+
       const canvas = document.createElement('canvas');
       canvas.width = targetW;
       canvas.height = targetH;
       const ctx = canvas.getContext('2d');
       ctx.fillStyle = '#111827';
       ctx.fillRect(0, 0, targetW, targetH);
+      ctx.drawImage(img, 0, 0, srcW, sh, 0, 0, targetW, targetH);
 
-      const srcW = img.naturalWidth || img.width;
-      const srcH = img.naturalHeight || img.height;
-      if (srcW > 0 && srcH > 0) {
-        // 条漫通常很长，取顶部区域铺满封面，若较扁则等比居中裁切
-        const targetAspect = targetW / targetH;
-        const srcAspect = srcW / srcH;
-        let sx = 0;
-        let sy = 0;
-        let sw = srcW;
-        let sh = srcH;
-        if (srcAspect < targetAspect) {
-          sh = Math.min(srcH, Math.round(srcW / targetAspect));
-        } else {
-          sw = Math.min(srcW, Math.round(srcH * targetAspect));
-          sx = Math.round((srcW - sw) / 2);
-        }
-        ctx.drawImage(img, sx, sy, sw, sh, 0, 0, targetW, targetH);
-      }
-
-      return canvas.toDataURL('image/jpeg', 0.82);
+      return canvas.toDataURL('image/jpeg', 0.84);
     } catch (_) {
       return '';
     } finally {

@@ -786,13 +786,14 @@ body.hud-hidden .reader-viewport {
 
 .gallery-grid {
   --gallery-card-height: 280px;
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
   gap: 16px;
 }
 
 .gallery-empty {
-  grid-column: 1 / -1;
+  width: 100%;
   padding: 24px 16px;
   border-radius: 14px;
   border: 1px dashed var(--border-subtle);
@@ -806,6 +807,9 @@ body.hud-hidden .reader-viewport {
 .gallery-card {
   position: relative;
   height: var(--gallery-card-height, 280px);
+  width: auto;
+  flex: 0 0 auto;
+  max-width: 100%;
   border-radius: 14px;
   overflow: hidden;
   background: var(--bg-surface-solid);
@@ -826,24 +830,24 @@ body.hud-hidden .reader-viewport {
 }
 
 .gallery-cover {
-  position: absolute;
-  inset: 0;
-  width: 100%;
+  position: relative;
   height: 100%;
+  width: auto;
   background: linear-gradient(145deg, rgba(139, 92, 246, 0.22), rgba(56, 189, 248, 0.16));
   overflow: hidden;
 }
 
 .gallery-cover img {
-  width: 100%;
   height: 100%;
+  width: auto;
+  max-width: 100%;
   object-fit: cover;
   object-position: top center;
   display: block;
-  transform: scale(1);
+  image-rendering: auto;
+  image-rendering: high-quality;
   transform-origin: center center;
   transition: transform 0.36s cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: transform;
 }
 
 .gallery-card:hover .gallery-cover img {
@@ -851,7 +855,7 @@ body.hud-hidden .reader-viewport {
 }
 
 .gallery-cover-fallback {
-  width: 100%;
+  width: 200px;
   height: 100%;
   display: grid;
   place-items: center;

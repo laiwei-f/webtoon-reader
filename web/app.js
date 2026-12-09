@@ -47,6 +47,7 @@
     galleryCount: document.getElementById('gallery-count'),
     galleryHeightSlider: document.getElementById('gallery-height-slider'),
     galleryHeightValue: document.getElementById('gallery-height-value'),
+    btnExportJson: document.getElementById('btn-export-json'),
     btnClearGallery: document.getElementById('btn-clear-gallery'),
     galleryGrid: document.getElementById('gallery-grid'),
     inputFolder: document.getElementById('input-folder'),
@@ -120,7 +121,9 @@
     coverPickerComicId: '',
     coverPickerChapters: [],
     coverPickerBlobUrls: [],
-    coverPickerSessionGen: 0
+    coverPickerSessionGen: 0,
+    galleryCoverUrls: [],
+    galleryRenderGen: 0
   };
 
   /* ===== 工具函数 ===== */
@@ -560,10 +563,106 @@
     }
   }
 
+  function revokeGalleryCoverUrls() {
+    state.galleryCoverUrls.forEach((url) => URL.revokeObjectURL(url));
+    state.galleryCoverUrls = [];
+  }
+
+  function applyCoverSizing(cardEl, coverEl, imgEl, nw, nh) {
+    if (!nw || !nh) return;
+    if (nh > nw * 1.6) {
+      cardEl.style.aspectRatio = `${nw} / ${Math.round(nw * 1.6)}`;
+      coverEl.style.width = '100%';
+      imgEl.style.width = '100%';
+    } else {
+      cardEl.style.aspectRatio = '';
+      coverEl.style.width = '';
+      imgEl.style.width = '';
+    }
+  }
+
+  function createGalleryCoverImg(cardEl, coverEl, comic, src) {
+    const img = document.createElement('img');
+    img.src = src;
+    img.alt = comic.title;
+    if (comic.coverWidth && comic.coverHeight) {
+      applyCoverSizing(cardEl, coverEl, img, comic.coverWidth, comic.coverHeight);
+    } else {
+      img.addEventListener(
+        'load',
+        () => applyCoverSizing(cardEl, coverEl, img, img.naturalWidth, img.naturalHeight),
+        { once: true }
+      );
+    }
+    return img;
+  }
+
+  async function upgradeLegacyCovers(tasks, renderGen) {
+    if (!window.ScrollToonGallery || !tasks.length) return;
+    for (const task of tasks) {
+      if (renderGen !== state.galleryRenderGen) return;
+      const { comic, cardEl, coverEl, existingBlob } = task;
+      try {
+        let sourceBlob = existingBlob || null;
+        if (!sourceBlob) {
+          if (comic.sourceType === 'demo' && window.ScrollToonDemo) {
+            const chapters = await window.ScrollToonDemo.createDemoChapters();
+            if (chapters[0] && chapters[0].pages[0]) {
+              sourceBlob = await chapters[0].pages[0].loadBlob();
+            }
+          } else if (comic.hasCachedFiles) {
+            const cachedFiles = await window.ScrollToonGallery.loadComicFiles(comic.id);
+            if (cachedFiles && cachedFiles.length > 0) {
+              const parsed = await parseChaptersFromFiles(cachedFiles);
+              if (parsed.chapters[0] && parsed.chapters[0].pages[0]) {
+                sourceBlob = await parsed.chapters[0].pages[0].loadBlob();
+              }
+            }
+          }
+        }
+        if (!sourceBlob || renderGen !== state.galleryRenderGen) continue;
+
+        const coverAsset = await window.ScrollToonGallery.generateCoverAsset(sourceBlob);
+        if (!coverAsset || renderGen !== state.galleryRenderGen) continue;
+
+        await window.ScrollToonGallery.updateComicCover(comic.id, coverAsset, Boolean(comic.isCustomCover));
+        if (renderGen !== state.galleryRenderGen || !coverEl.isConnected) continue;
+
+        const freshUrl = URL.createObjectURL(coverAsset.coverBlob);
+        state.galleryCoverUrls.push(freshUrl);
+        const existingImg = coverEl.querySelector('img');
+        const nextComicMeta = {
+          ...comic,
+          coverWidth: coverAsset.coverWidth,
+          coverHeight: coverAsset.coverHeight
+        };
+        if (existingImg) {
+          applyCoverSizing(cardEl, coverEl, existingImg, coverAsset.coverWidth, coverAsset.coverHeight);
+          existingImg.src = freshUrl;
+        } else {
+          const fallback = coverEl.querySelector('.gallery-cover-fallback');
+          if (fallback) fallback.remove();
+          coverEl.insertBefore(createGalleryCoverImg(cardEl, coverEl, nextComicMeta, freshUrl), coverEl.firstChild);
+        }
+      } catch (_) {}
+    }
+  }
+
   async function renderGallery() {
     if (!window.ScrollToonGallery) return;
+    const renderGen = ++state.galleryRenderGen;
     const comics = await window.ScrollToonGallery.listComics();
+    if (renderGen !== state.galleryRenderGen) return;
+    const coverBlobsMap = window.ScrollToonGallery.getCoverBlobsMap
+      ? await window.ScrollToonGallery.getCoverBlobsMap(comics)
+      : new Map();
+    if (renderGen !== state.galleryRenderGen) return;
+
+    revokeGalleryCoverUrls();
     els.galleryCount.textContent = `${comics.length} 部作品`;
+    if (els.btnExportJson) {
+      els.btnExportJson.classList.toggle('hidden', comics.length === 0);
+    }
     els.btnClearGallery.classList.toggle('hidden', comics.length === 0);
 
     if (comics.length === 0) {
@@ -572,6 +671,7 @@
       return;
     }
 
+    const pendingUpgrades = [];
     els.galleryGrid.innerHTML = '';
     comics.forEach((comic) => {
       const card = document.createElement('div');
@@ -594,17 +694,40 @@
       const cover = document.createElement('div');
       cover.className = 'gallery-cover';
 
-      if (comic.coverDataUrl) {
-        const img = document.createElement('img');
-        img.src = comic.coverDataUrl;
-        img.alt = comic.title;
-        img.loading = 'lazy';
-        cover.appendChild(img);
+      const coverBlob = coverBlobsMap.get(comic.id);
+      let coverSrc = '';
+      if (coverBlob) {
+        coverSrc = URL.createObjectURL(coverBlob);
+        state.galleryCoverUrls.push(coverSrc);
+      } else if (comic.coverDataUrl) {
+        coverSrc = comic.coverDataUrl;
+      }
+
+      if (coverSrc) {
+        cover.appendChild(createGalleryCoverImg(card, cover, comic, coverSrc));
       } else {
         const fallback = document.createElement('div');
         fallback.className = 'gallery-cover-fallback';
         fallback.textContent = comic.title;
         cover.appendChild(fallback);
+      }
+
+      const isDesktop = Boolean(window.__TAURI__ && window.__TAURI__.core);
+      const isWebp = Boolean(coverBlob && (coverBlob.type || '').toLowerCase() === 'image/webp');
+      const needsDesktopCoverFile = isDesktop && !comic.coverFile;
+      if (
+        (comic.isCustomCover && coverBlob && (!isWebp || (comic.coverVersion || 0) < 6 || needsDesktopCoverFile)) ||
+        (!comic.isCustomCover && (!coverBlob || !isWebp || (comic.coverVersion || 0) < 6 || needsDesktopCoverFile))
+      ) {
+        pendingUpgrades.push({
+          comic,
+          cardEl: card,
+          coverEl: cover,
+          existingBlob:
+            comic.isCustomCover || (comic.coverVersion || 0) >= 5 || !comic.hasCachedFiles
+              ? coverBlob || null
+              : null
+        });
       }
 
       const sourceBadge = document.createElement('span');
@@ -691,6 +814,10 @@
 
       els.galleryGrid.appendChild(card);
     });
+
+    if (pendingUpgrades.length > 0) {
+      upgradeLegacyCovers(pendingUpgrades, renderGen);
+    }
   }
 
   async function openComicFromGallery(comic) {
@@ -1092,7 +1219,8 @@
       return {
         id: overrides.comicIdOverride,
         title: overrides.comicTitleOverride,
-        sourceType: overrides.sourceTypeOverride || 'archive'
+        sourceType: overrides.sourceTypeOverride || 'archive',
+        sourceLocation: overrides.sourceLocationOverride || ''
       };
     }
 
@@ -1103,43 +1231,49 @@
     const archiveItems = fileListWithPaths.filter((item) => isArchiveName(item.file.name));
 
     if (hasFolderPaths) {
-      const firstPath = (fileListWithPaths.find((item) => (item.relPath || '').includes('/'))?.relPath || '').replace(
-        /\\/g,
-        '/'
-      );
+      const firstItem = fileListWithPaths.find((item) => (item.relPath || '').includes('/'));
+      const firstPath = (firstItem?.relPath || '').replace(/\\/g, '/');
       const rootFolder = firstPath.split('/').filter(Boolean)[0] || chapters[0].title;
+      const fullHint = firstItem && firstItem.file && firstItem.file.path ? String(firstItem.file.path) : rootFolder;
       return {
         id: `folder:${rootFolder}`,
         title: rootFolder,
-        sourceType: 'folder'
+        sourceType: 'folder',
+        sourceLocation: fullHint
       };
     }
 
     if (archiveItems.length === 1) {
-      const base = stripExtension(archiveItems[0].file.name);
+      const f = archiveItems[0].file;
+      const base = stripExtension(f.name);
       return {
         id: `archive:${base}`,
         title: base,
-        sourceType: 'archive'
+        sourceType: 'archive',
+        sourceLocation: (f && f.path) || archiveItems[0].relPath || f.name
       };
     }
 
     if (archiveItems.length > 1) {
       const names = archiveItems.map((a) => stripExtension(a.file.name)).sort(naturalCompare);
       const title = names.length <= 2 ? names.join(' · ') : `${names[0]} 等 ${names.length} 话`;
+      const locs = archiveItems.map((a) => (a.file && a.file.path) || a.relPath || a.file.name).sort(naturalCompare);
       return {
         id: `archives:${names.join('|')}`,
         title,
-        sourceType: 'archive'
+        sourceType: 'archive',
+        sourceLocation: locs.join(' ; ')
       };
     }
 
     const firstImgName = (chapters[0] && chapters[0].pages[0] && chapters[0].pages[0].name) || 'local';
     const title = chapters[0] ? chapters[0].title : '本地图片';
+    const firstFile = fileListWithPaths[0] && fileListWithPaths[0].file;
     return {
       id: `images:${title}:${firstImgName}:${chapters.reduce((s, c) => s + c.pages.length, 0)}`,
       title,
-      sourceType: 'images'
+      sourceType: 'images',
+      sourceLocation: (firstFile && firstFile.path) || firstImgName
     };
   }
 
@@ -1147,11 +1281,19 @@
     if (!window.ScrollToonGallery || !comicId || !chapters.length || !chapters[0].pages.length) return;
     try {
       const existing = await window.ScrollToonGallery.getComic(comicId);
-      if (existing && existing.coverDataUrl && (existing.isCustomCover || existing.coverVersion === 2)) return;
+      if (
+        existing &&
+        (existing.isCustomCover ||
+          (existing.coverVersion === 6 &&
+            existing.coverFormat === 'webp' &&
+            (existing.hasCoverBlob || existing.coverDataUrl)))
+      ) {
+        return;
+      }
       const firstBlob = await chapters[0].pages[0].loadBlob();
-      const coverDataUrl = await window.ScrollToonGallery.generateCoverFromBlob(firstBlob);
-      if (coverDataUrl) {
-        await window.ScrollToonGallery.updateComicCover(comicId, coverDataUrl, false);
+      const coverAsset = await window.ScrollToonGallery.generateCoverAsset(firstBlob);
+      if (coverAsset) {
+        await window.ScrollToonGallery.updateComicCover(comicId, coverAsset, false);
         if (!els.welcomeScreen.classList.contains('hidden')) {
           renderGallery();
         }
@@ -1163,12 +1305,12 @@
     if (!window.ScrollToonGallery || !comicId || !pageOrBlob) return;
     try {
       const blob = typeof pageOrBlob.loadBlob === 'function' ? await pageOrBlob.loadBlob() : pageOrBlob;
-      const coverDataUrl = await window.ScrollToonGallery.generateCoverFromBlob(blob);
-      if (!coverDataUrl) {
+      const coverAsset = await window.ScrollToonGallery.generateCoverAsset(blob);
+      if (!coverAsset) {
         showToast('生成封面失败，请换一张图片重试');
         return;
       }
-      await window.ScrollToonGallery.updateComicCover(comicId, coverDataUrl, true);
+      await window.ScrollToonGallery.updateComicCover(comicId, coverAsset, true);
       if (!els.welcomeScreen.classList.contains('hidden')) {
         await renderGallery();
       }
@@ -1417,6 +1559,7 @@
         id: identity.id,
         title: identity.title,
         sourceType: identity.sourceType,
+        sourceLocation: identity.sourceLocation,
         chapters,
         filesWithPaths: options.skipFileCacheWrite ? null : fileListWithPaths
       });
@@ -1496,6 +1639,7 @@
         id: comicId,
         title: comicTitle,
         sourceType: 'demo',
+        sourceLocation: '内置示例条漫',
         chapters,
         filesWithPaths: null
       });
@@ -1544,6 +1688,32 @@
     if (els.galleryHeightSlider) {
       els.galleryHeightSlider.addEventListener('input', (e) => {
         applyGalleryCardHeight(Number(e.target.value));
+      });
+    }
+
+    if (els.btnExportJson) {
+      els.btnExportJson.addEventListener('click', async () => {
+        if (!window.ScrollToonGallery || !window.ScrollToonGallery.exportLibraryJson) return;
+        try {
+          const { jsonText, count, portablePath } = await window.ScrollToonGallery.exportLibraryJson();
+          const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          const dateTag = new Date().toISOString().slice(0, 10);
+          a.href = url;
+          a.download = `scrolltoon-library-${dateTag}.json`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1500);
+          showToast(
+            portablePath
+              ? `已导出 ${count} 部漫画信息为 JSON（并已同步到 data/library.json）`
+              : `已导出 ${count} 部漫画信息为 JSON`
+          );
+        } catch (_) {
+          showToast('导出 JSON 失败');
+        }
       });
     }
 

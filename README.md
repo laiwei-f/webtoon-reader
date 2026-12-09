@@ -1,6 +1,7 @@
 # 漫流 ScrollToon — 无缝条漫阅读器
 
 专为竖屏长条漫打造的本地离线阅读器，支持浏览器直接预览与 **GitHub 云端自动编译为 Tauri v2 Windows 单文件绿色 `.exe`**。
+<img width="2400" height="1733" alt="image" src="https://github.com/user-attachments/assets/1b7a8d5d-c81c-4416-b551-d9e0f291b803" />
 
 ## 主要特性
 - **严格零缝隙拼接**：`flex-direction: column` + `gap: 0` + `line-height: 0` 竖向无缝连接，跨图分镜不留白线。

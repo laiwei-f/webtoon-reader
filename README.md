@@ -3,6 +3,9 @@
 专为竖屏长条漫打造的本地离线阅读器，支持浏览器直接预览与 **GitHub 云端自动编译为 Tauri v2 Windows 单文件绿色 `.exe`**。
 <img width="2400" height="1733" alt="image" src="https://github.com/user-attachments/assets/1b7a8d5d-c81c-4416-b551-d9e0f291b803" />
 
+<img width="2400" height="1731" alt="image" src="https://github.com/user-attachments/assets/77348594-4026-48f1-a701-9d1b68950f9d" />
+
+
 ## 主要特性
 - **严格零缝隙拼接**：`flex-direction: column` + `gap: 0` + `line-height: 0` 竖向无缝连接，跨图分镜不留白线。
 - **实时宽度调整**：支持 `360px ~ 1600px` 滑块调节、`[-]`/`[+]` 步进、以及 `100% 铺满窗口` 一键切换，并保持当前阅读位置。
